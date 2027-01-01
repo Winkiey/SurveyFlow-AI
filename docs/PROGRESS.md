@@ -120,3 +120,11 @@
 - 新建任务向导第一步新增「选择已有问卷」页签并默认优先展示：listSurveys 列出标题/题数/来源/创建时间，点选经 getSurvey 加载完整问卷进入结构确认；空列表提示先导入，加载/错误态齐全；演示模式走 demo 数据。
 - normalizeSurvey 补保留列表接口的 question_count 与 source（原先丢失，问卷管理页题数亦受益）；中英 i18n 新增 6 key。
 - 测试：vitest 17 passed（新增 Wizard.test.tsx 2 例：选已有问卷进确认步、空列表提示），前端 build/tsc 通过，pytest 71 passed。本地单端口实测截图 docs/assets/wizard-existing-survey.png（25 题问卷可选、点选进结构确认）。
+
+## 2027-01-02：统计分析修复 + Token 用量可见（老大实测反馈）
+- 根因（统计）：导出 xlsx 回导入的数据集无问卷结构，reliability 拿不到量表题号直接 k=0/alpha=null；analyze_dataset 把 survey_id/survey_version/validation 等元数据列当题目；前端维度写死示例、反向题写死 q2，且结果区只按旧形状画图+原始 JSON。
+- 修复：统计层自动识别数值型题目列（非缺失 ≥80% 可转数值），元数据列全排除；reliability 未指定题时自动识别（如 q14-q19）算总信度，维度留空不拆、填「维度名:题号,题号;…」才拆（字符串配置解析）；相关/KMO/Bartlett/EFA 只用数值题，描述统计保留文本题频数但排除元数据；不可计算时给明确原因与配置方法。
+- 分析页：数据源可选已完成任务（task_id 直连，不用导出再导入）或导入数据集；维度/反向题默认留空占位提示；结果区指标卡片（α/标准化α/ω/n/k、KMO、Bartlett）+ 分维度/CITC/描述/载荷表格，原始 JSON 保留在下方。
+- 根因（Token）：provider 一直解析 API usage 并写 llm_usage 表，但 task 接口从不暴露，前端默认 0，所以页面看不到消耗；且用量只在运行结束 finally 写一行，进程被杀会丢。
+- 修复：用量行运行开始先落库、随进度逐批更新；任务列表/详情暴露 usage 汇总（实际 provider/model、prompt/completion/total、调用次数、费用）；Mock 显示 0 标离线不计费，无记录显示「未记录」不编造；监控/历史/工作台同步。代码路径确认无静默 fallback：非 mock provider 一律走 OpenAI-compatible 真调用，失败重试后报错，不假装真模型。
+- 测试：同形状 fixture（元数据列+文本题+6 数值量表 100 行）reliability 出 alpha、元数据不入分析；usage 解析/汇总 mock HTTP 单测；任务用量接口集成测试；pytest 79 passed、vitest 19 passed、前端 build/tsc、ruff 全过。本地单端口种同形状数据集截图 docs/assets/analysis-reliability-fixed.png（α=0.903、k=6、n=100、CITC 表）。

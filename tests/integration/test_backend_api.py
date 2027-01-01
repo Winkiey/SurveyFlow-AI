@@ -123,3 +123,68 @@ def test_pause_resume_cancel_endpoints(client):
     assert cancelled["status"] == "cancelled"
     client.post(f"/api/v1/tasks/{task_id}/retry")
     assert wait_task(client, task_id)["status"] == "completed"
+
+
+def test_dataset_analysis_auto_detects_likert_items(client):
+    """导出文件回导入形状：元数据列+文本题+q14-q19 数值量表。"""
+    import io as _io
+    import random as _random
+
+    rng = _random.Random(7)
+    lines = ["sample_id,source,survey_id,survey_version,validation,"
+             "created_at,metadata," + ",".join(f"q{q}" for q in range(1, 26))]
+    for i in range(100):
+        latent = rng.gauss(0, 1)
+        cells = [f"s{i}", "synthetic", "survey_x", "1", "ok",
+                 "2027-01-01", "{}"]
+        for q in range(1, 26):
+            if 14 <= q <= 19:
+                cells.append(str(max(1, min(5, round(3 + latent + rng.gauss(0, 0.7))))))
+            else:
+                cells.append(rng.choice(["A", "B", "C"]))
+        lines.append(",".join(cells))
+    content = ("\n".join(lines)).encode()
+    imported = client.post("/api/v1/datasets/import", files={
+        "file": ("export.csv", _io.BytesIO(content), "text/csv")})
+    assert imported.status_code == 201, imported.text
+    dataset_id = imported.json()["data"]["id"]
+
+    rel = client.post("/api/v1/analysis/reliability", json={
+        "dataset_id": dataset_id, "reverse_items": [], "dimensions": "",
+    }).json()["data"]
+    assert rel["applicable"] is True
+    assert rel["question_ids"] == [f"q{q}" for q in range(14, 20)]
+    assert rel["alpha"] is not None and rel["alpha"] > 0.7
+
+    corr = client.post("/api/v1/analysis/correlation", json={
+        "dataset_id": dataset_id}).json()["data"]
+    assert corr["correlation"]["question_ids"] == [f"q{q}" for q in range(14, 20)]
+    desc = client.post("/api/v1/analysis/descriptive", json={
+        "dataset_id": dataset_id}).json()["data"]
+    assert "survey_id" not in desc["descriptive"]
+
+
+def test_task_usage_exposed_mock_offline_and_unrecorded(client):
+    content = (FIXTURES / "example_survey.json").read_bytes()
+    imported = client.post("/api/v1/surveys/import", files={
+        "file": ("example_survey.json", content, "application/json")})
+    survey_id = imported.json()["data"]["survey"]["id"]
+    task = client.post("/api/v1/tasks", json={
+        "survey_id": survey_id,
+        "config": {"name": "usage任务", "sample_count": 5, "batch_size": 5},
+    }).json()["data"]
+    # 未运行：未记录，不编造 0
+    assert task["usage"]["recorded"] is False
+    assert task["total_tokens"] is None
+
+    client.post(f"/api/v1/tasks/{task['id']}/start")
+    done = wait_task(client, task["id"])
+    assert done["status"] == "completed"
+    assert done["usage"]["recorded"] is True
+    assert done["usage"]["offline"] is True
+    assert done["provider"] == "mock"
+    assert done["total_tokens"] == 0
+    assert done["call_count"] == 5
+    listed = client.get("/api/v1/tasks").json()["data"]["items"]
+    mine = [x for x in listed if x["id"] == task["id"]][0]
+    assert mine["total_tokens"] == 0 and mine["usage"]["offline"] is True

@@ -268,3 +268,56 @@ def test_analyze_dataset_summary_and_data_quality():
 
     off = analyze_dataset(rows, {"survey": survey, "efa": False, "kmo": False})
     assert "efa" not in off and "kmo" not in off
+
+
+def _exported_dataset_rows(n=100):
+    """与真实导出回导入同形状：元数据列 + 文本选项题 + q14-q19 数值量表。"""
+    rng = random.Random(7)
+    rows = []
+    for i in range(n):
+        latent = rng.gauss(0, 1)
+        row = {"sample_id": f"sample_{i}", "source": "synthetic",
+               "survey_id": "survey_x", "survey_version": 1,
+               "validation": "ok", "created_at": "2027-01-01T00:00:00",
+               "metadata": "{}"}
+        for q in range(1, 26):
+            if 14 <= q <= 19:
+                row[f"q{q}"] = max(1, min(5, round(3 + latent + rng.gauss(0, 0.7))))
+            else:
+                row[f"q{q}"] = rng.choice(["男", "女", "大一", "大二"])
+        rows.append(row)
+    return rows
+
+
+def test_reliability_auto_detects_numeric_items_in_exported_dataset():
+    rows = _exported_dataset_rows()
+    rel = reliability(rows, [], [], 1, 5, "")
+    assert rel["applicable"] is True
+    assert rel["question_ids"] == [f"q{q}" for q in range(14, 20)]
+    assert rel["k"] == 6 and rel["alpha"] is not None and rel["alpha"] > 0.7
+    assert rel["per_dimension"] == {}
+
+
+def test_analyze_dataset_excludes_meta_columns_everywhere():
+    rows = _exported_dataset_rows()
+    out = analyze_dataset(rows, {})
+    assert out["numeric_question_ids"] == [f"q{q}" for q in range(14, 20)]
+    for meta in ("sample_id", "source", "survey_id", "survey_version",
+                 "validation", "created_at", "metadata"):
+        assert meta not in out["descriptive"]
+        assert meta not in out["correlation"]["question_ids"]
+        assert meta in out["excluded_meta_columns"]
+    assert out["correlation"]["question_ids"] == out["numeric_question_ids"]
+    assert out["kmo"]["overall"] is not None
+    assert out["bartlett"]["p_value"] is not None
+    assert out["reliability"]["alpha"] is not None
+    # 描述统计保留文本题（频数），但不含元数据
+    assert out["descriptive"]["q1"]["frequencies"]
+
+
+def test_dimensions_string_config_and_reverse_filtering():
+    rows = _exported_dataset_rows()
+    rel = reliability(rows, [], ["q2"], 1, 5, "焦虑:q14,q15,q16；沉迷:q17,q18,q19")
+    assert rel["reverse_ids"] == []  # q2 不在量表题内，不生效也不误报
+    assert set(rel["per_dimension"]) == {"焦虑", "沉迷"}
+    assert all(d["alpha"] is not None for d in rel["per_dimension"].values())

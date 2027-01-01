@@ -62,13 +62,11 @@ export function demoLogsFor(lang: Lang): string[] {
 
 export function demoAnalysisFor(lang: Lang) {
   const p = (zh: string, en: string) => pick(lang, zh, en);
+  // 与后端真实返回同形状，演示模式走同一套卡片/表格渲染。
   return {
-    reliability: { dimensions: [{ name: p('学习投入', 'Engagement'), alpha: 0.842, items: 3 }, { name: p('满意度', 'Satisfaction'), alpha: 0.781, items: 2 }], overall_alpha: 0.823 },
-    descriptive: {
-      items: [{ name: 'q1', mean: 3.86, sd: 0.74 }, { name: 'q2', mean: 2.91, sd: 0.88 }, { name: 'q4', mean: 7.42, sd: 1.36 }],
-      distribution: [1, 2, 3, 4, 5].map((v, i) => ({ name: p(`${v}分`, `${v} pt`), value: [12, 28, 64, 71, 25][i] })),
-    },
-    correlation: { labels: ['q1', 'q2', 'q3', 'q4'], matrix: [[1, -0.52, 0.41, 0.58], [-0.52, 1, -0.33, -0.47], [0.41, -0.33, 1, 0.36], [0.58, -0.47, 0.36, 1]] },
-    factor: { kmo: 0.812, bartlett_chi2: 486.2, bartlett_p: 0.0001, eigenvalues: [3.42, 1.18, 0.72, 0.41, 0.27], citc: [{ name: 'q1', value: 0.61 }, { name: 'q2', value: 0.55 }, { name: 'q3', value: 0.48 }, { name: 'q4', value: 0.66 }] },
+    reliability: { applicable: true, alpha: 0.823, standardized_alpha: 0.831, mcdonalds_omega: 0.84, n: 200, k: 5, question_ids: ['q1', 'q2', 'q3', 'q4', 'q5'], interpretation: p('内部一致性良好（0.80–0.90）。', 'Good internal consistency (0.80–0.90).'), warnings: [], citc: { q1: 0.61, q2: 0.55, q3: 0.48, q4: 0.66, q5: 0.52 }, alpha_if_deleted: { q1: 0.79, q2: 0.8, q3: 0.82, q4: 0.77, q5: 0.81 }, per_dimension: { [p('学习投入', 'Engagement')]: { applicable: true, alpha: 0.842, k: 3, n: 200 }, [p('满意度', 'Satisfaction')]: { applicable: true, alpha: 0.781, k: 2, n: 200 } } },
+    descriptive: { descriptive: { q1: { valid: 200, mean: 3.86, std: 0.74, min: 1, max: 5, mode: 4 }, q2: { valid: 200, mean: 2.91, std: 0.88, min: 1, max: 5, mode: 3 }, q4: { valid: 198, mean: 3.42, std: 1.06, min: 1, max: 5, mode: 4 } } },
+    correlation: { correlation: { question_ids: ['q1', 'q2', 'q3', 'q4'], matrix: [[1, -0.52, 0.41, 0.58], [-0.52, 1, -0.33, -0.47], [0.41, -0.33, 1, 0.36], [0.58, -0.47, 0.36, 1]] } },
+    factor: { kmo: { applicable: true, overall: 0.812, n: 200, question_ids: ['q1', 'q2', 'q3', 'q4'], interpretation: p('KMO 0.80–0.90，非常适合因子分析。', 'KMO 0.80–0.90, excellent for factor analysis.') }, bartlett: { applicable: true, chi2: 486.2, df: 6, p_value: 0.0001, interpretation: p('p<0.05，适合因子分析。', 'p<0.05, suitable for factor analysis.') }, efa: { applicable: true, n: 200, question_ids: ['q1', 'q2', 'q3', 'q4'], eigenvalues: [3.42, 1.18, 0.72, 0.41], factor_names: ['F1', 'F2'], loadings: { q1: [0.82, 0.1], q2: [0.74, -0.2], q3: [0.68, 0.3], q4: [0.79, 0.05] } } },
   };
 }

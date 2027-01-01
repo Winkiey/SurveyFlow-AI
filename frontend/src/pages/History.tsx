@@ -2,7 +2,7 @@ import { useState } from 'react'; import { useQuery, useQueryClient } from '@tan
 import { Search, Copy, Download, Trash2, RotateCcw, FileBarChart } from 'lucide-react';
 import { api } from '../api/client'; import { Button, Card, PageTitle, Loading, Empty, ErrorState, SyntheticBanner, Badge, Input, Select, Dialog, statusTone } from '../components/ui';
 import { fmtDate, fmtMoney, fmtNum } from '../utils/format'; import { useAppStore } from '../stores/appStore'; import type { Task } from '../types';
-import { useT, useLang, statusLabel } from '../utils/i18n';
+import { useT, useLang, statusLabel } from '../utils/i18n'; import { tokenLabel } from '../utils/usage';
 export default function History(){
   const demo=useAppStore(s=>s.demoMode); const qc=useQueryClient(); const t=useT(); const lang=useLang();
   const q=useQuery({queryKey:['tasks',demo,lang],queryFn:api.listTasks,retry:false});
@@ -18,7 +18,7 @@ export default function History(){
   {q.isError?<ErrorState error={q.error} onRetry={()=>q.refetch()}/>:q.isLoading?<Loading/>:list.length===0?<Empty/>:(
   <Card><div className="overflow-auto"><table className="tbl"><thead><tr><th>{t('colTask')}</th><th>{t('status')}</th><th>{t('colSyntheticSamples')}</th><th>Token</th><th>{t('colCost')}</th><th>{t('colCreatedAt')}</th><th>{t('actions')}</th></tr></thead>
   <tbody>{list.map(x=>(<tr key={x.id}><td><Link style={{color:'var(--color-primary)'}} to={`/monitor/${x.id}`}>{x.name}</Link></td>
-    <td><Badge tone={statusTone(x.status)}>{statusLabel(lang,x.status)}</Badge></td><td>{x.completed_count}/{x.sample_count}</td><td>{fmtNum(x.total_tokens)}</td><td>{fmtMoney(x.cost_usd)}</td><td>{fmtDate(x.created_at)}</td>
+    <td><Badge tone={statusTone(x.status)}>{statusLabel(lang,x.status)}</Badge></td><td>{x.completed_count}/{x.sample_count}</td><td>{tokenLabel(lang,x)}</td><td>{x.cost_usd==null?t('usageNotRecorded'):fmtMoney(x.cost_usd)}</td><td>{fmtDate(x.created_at)}</td>
     <td><div className="flex gap-1 flex-wrap">
       <Button variant="ghost" onClick={()=>setSnapshot(x)}>{t('configSnapshot')}</Button>
       <Button variant="ghost" onClick={()=>copyTask(x)}><Copy size={14}/>{t('copy')}</Button>

@@ -8,10 +8,13 @@ from surveyflow.statistics.core import (
     correlation_matrix,
     cronbach_alpha,
     descriptive_stats,
+    detect_numeric_question_ids,
     efa,
+    infer_question_ids,
     kmo,
     mcdonalds_omega,
     normalize_rows,
+    parse_dimensions,
     reliability,
     reverse_score,
     standardized_alpha,
@@ -19,6 +22,9 @@ from surveyflow.statistics.core import (
 
 __all__ = [
     "normalize_rows",
+    "infer_question_ids",
+    "detect_numeric_question_ids",
+    "parse_dimensions",
     "descriptive_stats",
     "cronbach_alpha",
     "standardized_alpha",

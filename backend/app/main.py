@@ -260,13 +260,58 @@ def create_app(database_url: str | None = None,
             raise ApiError(404, "task_not_found", "任务不存在")
         return row
 
-    def task_dict(row: dbm.TaskRow) -> dict:
+    def usage_summary(s: Session, task_id: str) -> dict:
+        """任务级 token 汇总（llm_usage 逐次运行记录求和）。
+
+        无记录（历史任务/未运行）recorded=False、总量 None，前端显示
+        「未记录」，绝不编造 0；纯 Mock 显示 0 并标 offline 不计费。
+        provider/model 取实际调用记录，暴露真实执行方。
+        """
+        rows = s.scalars(select(dbm.LLMUsageRow).where(
+            dbm.LLMUsageRow.task_id == task_id).order_by(
+            dbm.LLMUsageRow.id)).all()
+        if not rows:
+            return {"recorded": False, "provider": None, "model": None,
+                    "prompt_tokens": None, "completion_tokens": None,
+                    "total_tokens": None, "requests": None,
+                    "cost_usd": None, "offline": False}
+        offline = all(r.provider == "mock" for r in rows)
+        prompt = sum(r.prompt_tokens or 0 for r in rows)
+        completion = sum(r.completion_tokens or 0 for r in rows)
+        costs = [r.cost_usd for r in rows if r.cost_usd is not None]
+        return {"recorded": True, "provider": rows[-1].provider,
+                "model": rows[-1].model,
+                "prompt_tokens": 0 if offline else prompt,
+                "completion_tokens": 0 if offline else completion,
+                "total_tokens": 0 if offline else prompt + completion,
+                "requests": sum(r.requests or 0 for r in rows),
+                "cost_usd": 0.0 if offline else (
+                    sum(costs) if len(costs) == len(rows) else None),
+                "offline": offline}
+
+    def task_dict(row: dbm.TaskRow, s: Session | None = None) -> dict:
+        usage = usage_summary(s, row.id) if s is not None else {
+            "recorded": False, "provider": None, "model": None,
+            "prompt_tokens": None, "completion_tokens": None,
+            "total_tokens": None, "requests": None, "cost_usd": None,
+            "offline": False}
+        snapshot_model = (row.config_snapshot or {}).get("model") or {}
         return {"id": row.id, "survey_id": row.survey_id, "name": row.name,
                 "status": row.status, "config": row.config,
                 "total": row.total, "completed": row.completed,
                 "failed": row.failed, "error": row.error,
                 "percent": round(row.completed / row.total * 100, 2) if row.total else 0,
                 "source": "synthetic",
+                # 实际 provider/model：有用量记录以记录为准（防静默 fallback
+                # 假装真模型），无记录回退创建时快照并标 usage 未记录。
+                "provider": usage["provider"] or snapshot_model.get("provider"),
+                "model": usage["model"] or snapshot_model.get("model"),
+                "usage": usage,
+                "total_tokens": usage["total_tokens"],
+                "prompt_tokens": usage["prompt_tokens"],
+                "completion_tokens": usage["completion_tokens"],
+                "call_count": usage["requests"],
+                "cost_usd": usage["cost_usd"],
                 "created_at": row.created_at.isoformat() if row.created_at else None,
                 "updated_at": row.updated_at.isoformat() if row.updated_at else None}
 
@@ -663,7 +708,7 @@ def create_app(database_url: str | None = None,
         with db() as s:
             rows = s.scalars(select(dbm.TaskRow).order_by(
                 dbm.TaskRow.created_at.desc())).all()
-            items = [task_dict(r) for r in rows if not status or r.status == status]
+            items = [task_dict(r, s) for r in rows if not status or r.status == status]
         return ok(paginate(items[(page - 1) * page_size:page * page_size],
                            page, page_size, len(items)))
 
@@ -702,12 +747,12 @@ def create_app(database_url: str | None = None,
                               config_snapshot=snapshot, total=config.sample_count)
             s.add(row)
             s.commit()
-            return ok(task_dict(row), 201)
+            return ok(task_dict(row, s), 201)
 
     @app.get(f"{API}/tasks/{{task_id}}")
     def get_task(task_id: str):
         with db() as s:
-            return ok(task_dict(get_task_or_404(s, task_id)))
+            return ok(task_dict(get_task_or_404(s, task_id), s))
 
     @app.delete(f"{API}/tasks/{{task_id}}")
     def delete_task(task_id: str):
@@ -782,6 +827,27 @@ def create_app(database_url: str | None = None,
             s.commit()
         provider = create_provider(profile)
 
+        # 本次运行的用量行先落库、随进度事件逐批更新：进程被杀/重启
+        # 也不丢已消耗 token 的记录（旧实现只在 finally 写一行）。
+        with db() as s:
+            usage_row = dbm.LLMUsageRow(
+                task_id=task_id, model_profile_id=profile.id,
+                provider=profile.provider, model=profile.model,
+                prompt_tokens=0, completion_tokens=0, requests=0,
+                cost_usd=0.0 if profile.provider == "mock" else None)
+            s.add(usage_row)
+            s.commit()
+            usage_row_id = usage_row.id
+
+        def sync_usage(s: Session) -> None:
+            usage = provider.get_usage()
+            row_u = s.get(dbm.LLMUsageRow, usage_row_id)
+            if row_u is not None:
+                row_u.prompt_tokens = usage.prompt_tokens
+                row_u.completion_tokens = usage.completion_tokens
+                row_u.requests = usage.requests
+                row_u.cost_usd = usage.cost_usd
+
         # Buffered batch persistence: one transaction per PERSIST_BATCH
         # samples instead of session+COUNT+commit per sample (the 10k
         # bottleneck, see docs/PERFORMANCE.md). Unflushed samples are not
@@ -826,6 +892,7 @@ def create_app(database_url: str | None = None,
                     task.status = event.get("status", task.status)
                     task.completed = event.get("completed", task.completed)
                     task.failed = event.get("failed", task.failed)
+                sync_usage(s)
                 s.commit()
 
         engine = BatchEngine(survey, config, provider, persist=persist,
@@ -845,14 +912,8 @@ def create_app(database_url: str | None = None,
                         s.commit()
             finally:
                 flush_persist()
-                usage = provider.get_usage()
                 with db() as s:
-                    s.add(dbm.LLMUsageRow(
-                        task_id=task_id, model_profile_id=profile.id,
-                        provider=profile.provider, model=profile.model,
-                        prompt_tokens=usage.prompt_tokens,
-                        completion_tokens=usage.completion_tokens,
-                        requests=usage.requests, cost_usd=usage.cost_usd))
+                    sync_usage(s)
                     task = s.get(dbm.TaskRow, task_id)
                     if task and engine.status.value in (
                             "completed", "failed", "cancelled", "paused"):
@@ -883,7 +944,7 @@ def create_app(database_url: str | None = None,
             row = get_task_or_404(s, task_id)
             row.status = engine.status.value
             s.commit()
-            return ok(task_dict(row))
+            return ok(task_dict(row, s))
 
     @app.post(f"{API}/tasks/{{task_id}}/resume")
     async def task_resume(task_id: str):
@@ -894,7 +955,7 @@ def create_app(database_url: str | None = None,
                 row = get_task_or_404(s, task_id)
                 row.status = "running"
                 s.commit()
-                return ok(task_dict(row))
+                return ok(task_dict(row, s))
         # Budget-paused / restarted process: resume from persisted indices.
         engine = start_engine(task_id)
         return ok(engine.progress)
@@ -908,7 +969,7 @@ def create_app(database_url: str | None = None,
             row = get_task_or_404(s, task_id)
             row.status = "cancelled"
             s.commit()
-            return ok(task_dict(row))
+            return ok(task_dict(row, s))
 
     @app.post(f"{API}/tasks/{{task_id}}/retry")
     async def task_retry(task_id: str):
@@ -1057,9 +1118,13 @@ def create_app(database_url: str | None = None,
         if body.get("reverse_items") is not None and not body.get("reverse_ids"):
             body["reverse_ids"] = body["reverse_items"]
         for key in ("question_ids", "reverse_ids", "scale_min", "scale_max",
-                    "dimensions", "n_factors", "correlation_method"):
+                    "dimensions", "n_factors", "correlation_method",
+                    "missing_strategy"):
             if body.get(key) is not None:
                 config[key] = body[key]
+        # 维度留空 = 不拆维度按全部数值题算总信度（统计层自动识别）
+        if isinstance(config.get("dimensions"), str) and not config["dimensions"].strip():
+            config.pop("dimensions", None)
         if kind == "reliability":
             qids = config.get("question_ids") or []
             if not qids and survey:
@@ -1147,7 +1212,7 @@ def create_app(database_url: str | None = None,
                 dbm.StatisticsReportRow.task_id == task_id).order_by(
                 dbm.StatisticsReportRow.created_at.desc())).first()
             analysis = report.result if report else None
-            task_info = task_dict(task)
+            task_info = task_dict(task, s)
 
         def sample_factory():
             # 流式导出（KI-007）：每种格式各调用一次，按 yield_per 分批

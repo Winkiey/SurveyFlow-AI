@@ -11,3 +11,4 @@
 | KI-007 | ~~XLSX 导出 10000 条约 14s，导出全量载入内存~~ | — | 已解决：流式导出（xlsxwriter constant_memory + DB yield_per 分批 + CSV/JSON 增量写），万条 XLSX 直测 11.78s/100.1MB→5.19s/3.5MB；剩余限制：迭代器列发现只 peek 前 200 行、dataset 单 JSON 列仍驻留、>10 万条未压测，见 PERFORMANCE.md 流式导出小节 |
 | KI-008 | PostgreSQL 迁移/运行未实测 | PG 部署路径 UNVERIFIED | 待 PG 环境验证 |
 | KI-009 | 主密钥丢失则已存 API Key 不可恢复（设计如此） | 须删模型配置重录 | 部署文档已提醒备份主密钥 |
+| KI-010 | 历史任务若运行进程在结束前被杀（旧版本用量只在 finally 落库），llm_usage 可能无记录 | 该任务 token 显示「未记录」，不编造；新版本逐批落库已修复 | 已修复（新运行）；历史数据无法追溯 |

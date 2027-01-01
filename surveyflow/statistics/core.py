@@ -40,6 +40,9 @@ except Exception:  # pragma: no cover
 
 __all__ = [
     "normalize_rows",
+    "infer_question_ids",
+    "detect_numeric_question_ids",
+    "parse_dimensions",
     "descriptive_stats",
     "cronbach_alpha",
     "standardized_alpha",
@@ -58,6 +61,9 @@ __all__ = [
 _META_KEYS = {
     "sample_id", "source", "task_id", "id", "created_at", "updated_at",
     "metadata", "persona_id", "model", "status",
+    # 导出文件回导入时携带的元数据列，绝不能当题目参与统计
+    "survey_id", "survey_version", "validation", "valid", "sample_index",
+    "task_name", "provider", "seed", "repairs", "preview",
 }
 SYNTHETIC_SOURCES = {"synthetic", "synthetic_mock", "mock", "llm", "llm_generated", "simulated"}
 
@@ -122,6 +128,65 @@ def infer_question_ids(rows: list[dict[str, Any]]) -> list[str]:
             if k not in _META_KEYS and k not in seen:
                 seen.append(k)
     return seen
+
+
+def detect_numeric_question_ids(
+    rows: Any, candidate_ids: Sequence[str] | None = None
+) -> list[str]:
+    """自动识别数值型题目列（量表/评分题），排除元数据与文本选项列。
+
+    判定：一列非缺失值中 ≥80% 可转数值、且至少 2 个有效值。导出文件
+    回导入的数据集里单选/多选题是选项文本，会被自然排除，只剩量表题。
+    """
+    flat = normalize_rows(rows)
+    candidates = [q for q in (candidate_ids or infer_question_ids(flat))
+                  if q not in _META_KEYS]
+    out: list[str] = []
+    for q in candidates:
+        valid = [r.get(q) for r in flat if not _is_missing(r.get(q))]
+        if len(valid) < 2:
+            continue
+        numeric = sum(1 for v in valid if _as_float(v) is not None)
+        if numeric / len(valid) >= 0.8:
+            out.append(q)
+    return out
+
+
+def parse_dimensions(dimensions: Any) -> dict[str, list[str]]:
+    """维度配置归一化：支持 dict / [{name,question_ids}] / 文本串。
+
+    文本串格式（前端输入）：``维度名:q14,q15;另一维度:q16,q17``
+    （中英文冒号/分号/逗号、换行分隔均可）。空配置返回 {}，
+    表示不拆维度、按全部数值题算总信度。
+    """
+    if not dimensions:
+        return {}
+    if isinstance(dimensions, str):
+        out: dict[str, list[str]] = {}
+        for part in dimensions.replace("；", ";").replace("\n", ";").split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            name, sep, items = part.replace("：", ":").partition(":")
+            if not sep:  # 无维度名时整段当题号列表
+                name, items = "维度", part
+            qids = [q.strip() for q in items.replace("，", ",").split(",")
+                    if q.strip()]
+            if qids:
+                out[name.strip() or "维度"] = qids
+        return out
+    if isinstance(dimensions, dict):
+        return {str(k): [str(q) for q in v]
+                for k, v in dimensions.items() if v}
+    if isinstance(dimensions, (list, tuple)):
+        out = {}
+        for d in dimensions:
+            d = _to_plain(d)
+            if isinstance(d, dict) and d.get("question_ids"):
+                out[str(d.get("name") or d.get("id") or "dimension")] = [
+                    str(q) for q in d["question_ids"]]
+        return out
+    return {}
 
 
 def reverse_score(value: Any, scale_min: float = 1, scale_max: float = 5) -> float | None:
@@ -440,12 +505,25 @@ def reliability(
     返回 alpha / standardized_alpha / mcdonalds_omega / citc /
     alpha_if_deleted / per_dimension / interpretation / warnings 等。
     """
-    qids = list(question_ids or [])
-    rev = list(reverse_ids or [])
+    qids = [q for q in (question_ids or []) if q not in _META_KEYS]
+    auto_detected = False
+    if len(qids) < 2:
+        # 未指定题目（如导出文件回导入的数据集无问卷结构）：自动识别
+        # 数值型题目列，避免把元数据/文本选项列当题或直接 k=0。
+        detected = detect_numeric_question_ids(rows, qids or None)
+        if len(detected) > len(qids):
+            qids = detected
+            auto_detected = True
+    rev = [r for r in (reverse_ids or []) if r in qids]
     warnings: list[str] = []
+    if auto_detected:
+        warnings.append(
+            f"未指定量表题，已自动识别数值型题目列 {', '.join(qids)} 计算信度；"
+            "如需按维度拆分或排除某题，请在维度配置中填写。")
     result: dict[str, Any] = {
         "applicable": True,
         "question_ids": qids,
+        "auto_detected_items": auto_detected,
         "reverse_ids": rev,
         "scale_min": scale_min,
         "scale_max": scale_max,
@@ -464,7 +542,11 @@ def reliability(
         "error": None,
     }
     if len(qids) < 2:
-        result.update(applicable=False, error="信度分析至少需要 2 道题，当前题数不足。")
+        result.update(applicable=False, error=(
+            "信度分析至少需要 2 道数值型量表题，当前只识别到 "
+            f"{len(qids)} 道（{', '.join(qids) or '无'}）。请确认数据中量表题"
+            "为数值（如 1–5）而非选项文本，或在维度配置中写明题号，"
+            "例如「焦虑:q14,q15,q16」。"))
         result["interpretation"] = _interpret_alpha(None)
         return result
     arr, _ = _matrix(rows, qids, rev, scale_min, scale_max)
@@ -509,16 +591,8 @@ def reliability(
         result["error"] = "alpha 不可计算，详见 warnings。"
     result["interpretation"] = _interpret_alpha(result["alpha"])
 
-    # 分维度
-    dim_map: dict[str, list[str]] = {}
-    if isinstance(dimensions, dict):
-        dim_map = {str(k): list(v) for k, v in dimensions.items()}
-    elif isinstance(dimensions, (list, tuple)):
-        for d in dimensions:
-            d = _to_plain(d)
-            if isinstance(d, dict):
-                name = str(d.get("name") or d.get("id") or "dimension")
-                dim_map[name] = list(d.get("question_ids") or [])
+    # 分维度（留空则不拆，只算总信度）
+    dim_map = parse_dimensions(dimensions)
     for name, dq in dim_map.items():
         dq = [q for q in dq if q in qids] or dq
         if len(dq) >= 2:
@@ -546,7 +620,14 @@ def correlation_matrix(
     """Pearson / Spearman 相关矩阵（含成对 n 与 p 值矩阵）。"""
     if method not in ("pearson", "spearman"):
         raise ValueError(f"method 只能是 pearson 或 spearman，收到 {method!r}")
-    qids = list(question_ids)
+    qids = [q for q in question_ids if q not in _META_KEYS]
+    if len(qids) < 2:
+        return {"applicable": False, "method": method,
+                "missing_strategy": missing, "question_ids": qids,
+                "matrix": [], "n_matrix": [], "p_matrix": [],
+                "error": ("相关分析至少需要 2 道数值型题目，当前只识别到 "
+                          f"{len(qids)} 道。请确认量表题为数值（如 1–5），"
+                          "文本选项列不参与相关计算。")}
     arr, _ = _matrix(rows, qids)
     if missing == "listwise":
         arr = _listwise(arr)
@@ -854,8 +935,16 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
                 break
     if not qids:
         qids = infer_question_ids(flat)
+    qids = [q for q in qids if q not in _META_KEYS]
     # 只保留数据中实际出现的题（survey 题号与数据不一致时以数据为准并注明）
     present = [q for q in qids if any(q in r for r in flat)] or qids
+    # 信度/相关/KMO/Bartlett/EFA 只用数值型题目列：元数据列与文本选项
+    # 列混进去会让矩阵全是缺失或把 survey_id 当题目。显式指定
+    # question_ids 时在指定范围内识别；识别不足 2 道则尊重显式指定。
+    numeric = detect_numeric_question_ids(flat, present)
+    if cfg.get("question_ids") and len(numeric) < 2:
+        numeric = present
+    excluded_meta = sorted({k for r in flat for k in r if k in _META_KEYS})
 
     def _on(key: str, default: bool = True) -> bool:
         v = cfg.get(key, default)
@@ -863,6 +952,8 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
 
     result: dict[str, Any] = {
         "question_ids": present,
+        "numeric_question_ids": numeric,
+        "excluded_meta_columns": excluded_meta,
         "n": len(flat),
         "synthetic_data_notice": (
             "本数据集包含合成（模拟）样本时，统计结果仅反映模拟生成机制，"
@@ -874,7 +965,7 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
     steps = [
         ("descriptive", lambda: descriptive_stats(flat, present)),
         ("reliability", lambda: reliability(
-            flat, rel_cfg.get("question_ids", present),
+            flat, rel_cfg.get("question_ids", numeric),
             rel_cfg.get("reverse_ids", reverse_ids),
             rel_cfg.get("scale_min", scale_min),
             rel_cfg.get("scale_max", scale_max),
@@ -882,12 +973,12 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
             cfg.get("missing_strategy", "listwise"),
         )),
         ("correlation", lambda: correlation_matrix(
-            flat, present, cfg.get("correlation_method", "pearson"),
+            flat, numeric, cfg.get("correlation_method", "pearson"),
             "pairwise" if cfg.get("missing_strategy") == "pairwise" else "listwise",
         )),
-        ("kmo", lambda: kmo(flat, present)),
-        ("bartlett", lambda: bartlett(flat, present)),
-        ("efa", lambda: efa(flat, present, cfg.get("n_factors"))),
+        ("kmo", lambda: kmo(flat, numeric)),
+        ("bartlett", lambda: bartlett(flat, numeric)),
+        ("efa", lambda: efa(flat, numeric, cfg.get("n_factors"))),
     ]
     for key, fn in steps:
         if not _on(key):

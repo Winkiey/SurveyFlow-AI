@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'; import { useParams, Link } 
 import { Pause, Play, Square, RotateCcw, Download } from 'lucide-react';
 import { api } from '../api/client'; import { Button, Card, PageTitle, Loading, Empty, ErrorState, SyntheticBanner, Badge, Progress, statusTone, Select } from '../components/ui';
 import { fmtNum, fmtMoney, fmtPct, fmtDuration, asList } from '../utils/format'; import { useAppStore } from '../stores/appStore';
-import { useT, useLang, statusLabel, translate, type I18nKey } from '../utils/i18n';
+import { useT, useLang, statusLabel, translate, type I18nKey } from '../utils/i18n'; import { tokenLabel } from '../utils/usage';
 export default function Monitor(){
   const {id:routeId}=useParams(); const demo=useAppStore(s=>s.demoMode); const qc=useQueryClient(); const t=useT(); const lang=useLang();
   const tasks=useQuery({queryKey:['tasks',demo,lang],queryFn:api.listTasks,retry:false});
@@ -36,8 +36,9 @@ export default function Monitor(){
       <div className="my-3"><Progress value={taskData.progress}/><div className="text-sm mt-1">{t('progressSummary',{pct:fmtPct(taskData.progress),done:taskData.completed_count,remaining:Math.max(0,taskData.sample_count-taskData.completed_count-taskData.failed_count),failed:taskData.failed_count,total:taskData.sample_count})}</div></div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
         <div>{t('speed')}<br/><strong>{t('speedValue',{value:speed})}</strong></div><div>{t('elapsed')}<br/><strong>{fmtDuration(elapsed)}</strong></div>
-        <div>{t('eta')}<br/><strong>{fmtDuration(taskData.eta_seconds)}</strong></div><div>{t('callCount')}<br/><strong>{fmtNum(taskData.call_count??taskData.completed_count+taskData.failed_count)}</strong></div>
-        <div>Token<br/><strong>{fmtNum(taskData.total_tokens)}</strong></div><div>{t('cost')}<br/><strong>{fmtMoney(taskData.cost_usd)}</strong></div></div>
+        <div>{t('eta')}<br/><strong>{fmtDuration(taskData.eta_seconds)}</strong></div><div>{t('callCount')}<br/><strong>{taskData.call_count==null?t('usageNotRecorded'):fmtNum(taskData.call_count)}</strong></div>
+        <div>Token<br/><strong>{tokenLabel(lang,taskData)}</strong></div><div>{t('cost')}<br/><strong>{taskData.cost_usd==null?t('usageNotRecorded'):fmtMoney(taskData.cost_usd)}</strong></div>
+        <div>{t('usageProviderModel')}<br/><strong>{taskData.provider?`${taskData.provider} / ${taskData.model??''}`:'—'}</strong></div><div>{t('usagePromptCompletion')}<br/><strong>{taskData.prompt_tokens==null?t('usageNotRecorded'):`${fmtNum(taskData.prompt_tokens)} / ${fmtNum(taskData.completion_tokens)}`}</strong></div></div>
       <div className="flex flex-wrap gap-2 mt-4">
         <Button variant="outline" disabled={taskData.status!=='RUNNING'} onClick={()=>act('pause')}><Pause size={16}/>{t('pause')}</Button>
         <Button variant="outline" disabled={taskData.status!=='PAUSED'} onClick={()=>act('resume')}><Play size={16}/>{t('resume')}</Button>
