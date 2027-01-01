@@ -84,3 +84,24 @@
   真实点击切换。en 模式实机截图 docs/assets/dashboard-en.png、wizard-en.png 核看无溢出。
 - 测试：pytest 64 passed、ruff 全过、前端 build/tsc/vitest 15 passed。
 - 验收 B（真实模型）/ G（Docker）仍 **UNVERIFIED**，未变。
+
+## 单端口生产部署准备（2027-01-01，老大改定：Altare 固定网址，取消 Pages 演示站）
+
+- **单端口托管**：`SURVEYFLOW_SERVE_FRONTEND=1` 时 FastAPI 直接托管
+  `frontend/dist` + SPA fallback（非 /api 路径返回 index.html，未知 API 路径
+  仍 JSON 404，路径穿越防护）；一个 uvicorn 进程跑完整版。本地开发默认关，
+  Vite :3000 行为不变。前端生产构建 base='/'、API 同源 /api/v1、演示默认关
+  （VITE_PAGES_DEMO 开关保留但默认关，无 pages.yml、无 Pages 链接）。
+- **访问口令门禁**：`SURVEYFLOW_ACCESS_PASSWORD` 设置后 /api/v1/*（health 与
+  auth 端点除外）需 header `x-access-password` 或登录 cookie（HMAC token，
+  httponly）；前端口令弹窗（中英 i18n）；未设置本地行为不变；口令不入日志/导出。
+- **部署脚本** `scripts/deploy_altare.sh`：幂等可重跑——clone/pull 公开仓库→
+  首次生成随机口令写 .env（600，输出一次）→venv+pip→npm build→systemd
+  （可用时，含开机自启）或 nohup+pidfile 启动 uvicorn :31199→健康检查；
+  Altare 重启后重跑脚本恢复（数据/.env/主密钥保留）。
+- **实测**：本地单进程 uvicorn :31199，curl / 返回前端、/analysis 深链 200、
+  /api/v1/health ok、无口令 401、登录后 Mock 任务 20/20 完成；Playwright
+  截图口令门与登录后工作台（docs/assets/single-port-gate.png、single-port.png）；
+  pytest 67 passed（新增门禁/托管 3 例）、vitest 15 passed、ruff 全过。
+- 待办：仓库转 Public、Altare 上实际执行部署脚本（游戏停服让端口）由父 agent
+  与老大确认后进行；验收 B/G 仍 UNVERIFIED。

@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, PlusCircle, Activity, Cpu, FileQuestion, Database, BarChart3, History, Settings, Moon, Sun, PanelLeft, FlaskConical } from 'lucide-react';
-import { useAppStore } from '../stores/appStore';
+import { useAppStore, PAGES_DEMO } from '../stores/appStore';
 import { useT } from '../utils/i18n';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -18,7 +18,7 @@ export default function AppLayout(){
     </aside>
     <div className="flex-1 min-w-0 flex flex-col">
       <header className="h-14 border-b flex items-center justify-between px-4 gap-3" style={{background:'var(--color-surface)',borderColor:'var(--color-border)'}}>
-        <div className="flex items-center gap-2 text-sm"><Badge tone={demoMode?'var(--color-warning)':health.isSuccess?'var(--color-success)':'var(--color-error)'}>{demoMode?t('demoModeShort'):health.isSuccess?t('backendConnected'):health.isLoading?t('backendChecking'):t('backendDisconnected')}</Badge>{demoMode&&<Button variant="outline" onClick={()=>setDemoMode(false)}>{t('exitDemo')}</Button>}</div>
+        <div className="flex items-center gap-2 text-sm"><Badge tone={demoMode?'var(--color-warning)':health.isSuccess?'var(--color-success)':'var(--color-error)'}>{demoMode?t('demoModeShort'):health.isSuccess?t('backendConnected'):health.isLoading?t('backendChecking'):t('backendDisconnected')}</Badge>{demoMode&&!PAGES_DEMO&&<Button variant="outline" onClick={()=>setDemoMode(false)}>{t('exitDemo')}</Button>}</div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" onClick={()=>setLang(lang==='zh'?'en':'zh')} aria-label={t('switchLanguage')}>{lang==='zh'?'EN':t('langNameZh')}</Button>
           <Button variant="ghost" onClick={()=>setTheme(theme==='light'?'dark':'light')} aria-label={t('switchTheme')}>{theme==='light'?<Moon size={18}/>:<Sun size={18}/>}</Button>

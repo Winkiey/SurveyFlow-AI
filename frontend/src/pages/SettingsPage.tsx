@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'; import { useQuery } from '@tanstack/react-query';
 import { Save, Trash2, Download, Upload } from 'lucide-react';
 import { api } from '../api/client'; import { Button, Card, PageTitle, SyntheticBanner, Input, Label, Select } from '../components/ui';
-import { useAppStore } from '../stores/appStore'; import { downloadJson } from '../utils/format';
+import { useAppStore, PAGES_DEMO } from '../stores/appStore'; import { downloadJson } from '../utils/format';
 import { useT } from '../utils/i18n';
 export default function SettingsPage(){
   const {lang,setLang,theme,setTheme,demoMode,setDemoMode}=useAppStore(); const t=useT();
@@ -20,7 +20,7 @@ export default function SettingsPage(){
     <Card><h3 className="font-bold mb-3">{t('uiPrefs')}</h3><div className="space-y-3">
       <div><Label>{t('language')}</Label><Select value={lang} onChange={e=>setLang(e.target.value as any)}><option value="zh">{t('langNameZh')}</option><option value="en">English</option></Select></div>
       <div><Label>{t('theme')}</Label><Select value={theme} onChange={e=>setTheme(e.target.value as any)}><option value="light">{t('themeLight')}</option><option value="dark">{t('themeDark')}</option></Select></div>
-      <label className="flex gap-2 text-sm"><input type="checkbox" checked={demoMode} onChange={e=>setDemoMode(e.target.checked)}/>{t('demoModeToggle')}</label></div></Card>
+      <label className="flex gap-2 text-sm"><input type="checkbox" checked={demoMode} disabled={PAGES_DEMO} onChange={e=>setDemoMode(e.target.checked)}/>{t('demoModeToggle')}</label></div></Card>
     <Card><h3 className="font-bold mb-3">{t('runSettings')}</h3><div className="space-y-3">
       <div><Label>{t('defaultModel')}</Label><Select value={form.default_model_id||''} onChange={e=>setForm({...form,default_model_id:e.target.value})}><option value="">{t('unspecified')}</option>{(models.data??[]).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</Select></div>
       <div className="grid grid-cols-3 gap-3">

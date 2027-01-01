@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -19,6 +21,7 @@ from fastapi import FastAPI, File, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import SecretStr
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -70,7 +73,10 @@ def paginate(items: list, page: int, page_size: int, total: int) -> dict:
 
 
 def create_app(database_url: str | None = None,
-               data_dir: str | Path | None = None) -> FastAPI:
+               data_dir: str | Path | None = None,
+               access_password: str | None = None,
+               serve_frontend: bool | None = None,
+               frontend_dist: str | Path | None = None) -> FastAPI:
     data_path = Path(data_dir or os.environ.get("SURVEYFLOW_DATA_DIR", "data"))
     data_path.mkdir(parents=True, exist_ok=True)
     url = database_url or os.environ.get(
@@ -98,6 +104,60 @@ def create_app(database_url: str | None = None,
         CORSMiddleware,
         allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
         allow_methods=["*"], allow_headers=["*"])
+
+    # Optional access-password gate for public deployments. Unset = local
+    # behavior unchanged. Password itself is never logged or echoed; the
+    # cookie carries an HMAC token derived from it.
+    _access_pw = access_password if access_password is not None else os.environ.get(
+        "SURVEYFLOW_ACCESS_PASSWORD") or None
+    _access_token = (hmac.new(_access_pw.encode(), b"surveyflow-access",
+                               hashlib.sha256).hexdigest() if _access_pw else None)
+    app.state.access_password_required = bool(_access_pw)
+
+    def _authed(request: Request) -> bool:
+        if not _access_pw:
+            return True
+        header_pw = request.headers.get("x-access-password") or ""
+        if header_pw and hmac.compare_digest(header_pw, _access_pw):
+            return True
+        cookie = request.cookies.get("sf_access") or ""
+        return bool(cookie) and hmac.compare_digest(cookie, _access_token or "")
+
+    @app.middleware("http")
+    async def access_gate_mw(request: Request, call_next):
+        path = request.url.path
+        if (_access_pw and path.startswith(API + "/")
+                and path not in (API + "/health", API + "/auth/login",
+                                 API + "/auth/status")
+                and not _authed(request)):
+            return JSONResponse(
+                {"data": None,
+                 "error": {"code": "unauthorized",
+                           "message": "access password required"},
+                 "request_id": getattr(request.state, "request_id", None)},
+                status_code=401)
+        return await call_next(request)
+
+    @app.get(API + "/auth/status")
+    def auth_status(request: Request):
+        return ok({"auth_required": bool(_access_pw),
+                   "authenticated": _authed(request)})
+
+    @app.post(API + "/auth/login")
+    async def auth_login(request: Request):
+        if not _access_pw:
+            return ok({"auth_required": False, "authenticated": True})
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        supplied = str((body or {}).get("password") or "")
+        if not supplied or not hmac.compare_digest(supplied, _access_pw):
+            raise ApiError(401, "unauthorized", "wrong access password")
+        resp = ok({"auth_required": True, "authenticated": True})
+        resp.set_cookie("sf_access", _access_token, max_age=30 * 24 * 3600,
+                        httponly=True, samesite="lax", path="/")
+        return resp
 
     @app.middleware("http")
     async def request_id_mw(request: Request, call_next):
@@ -1190,6 +1250,37 @@ def create_app(database_url: str | None = None,
                      title="其他建议"),
         ]
         return ok(survey.model_dump(mode="json"))
+
+    # Single-port production mode: serve the built frontend from this process
+    # (SURVEYFLOW_SERVE_FRONTEND=1). Local dev keeps Vite on :3000 untouched.
+    _serve = serve_frontend if serve_frontend is not None else (
+        os.environ.get("SURVEYFLOW_SERVE_FRONTEND") == "1")
+    if _serve:
+        dist = Path(frontend_dist or os.environ.get(
+            "SURVEYFLOW_FRONTEND_DIST",
+            Path(__file__).resolve().parents[2] / "frontend" / "dist"))
+        index = dist / "index.html"
+        if index.is_file():
+            assets = dist / "assets"
+            if assets.is_dir():
+                app.mount("/assets", StaticFiles(directory=assets),
+                          name="frontend-assets")
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            def spa_fallback(full_path: str):
+                # API/docs/test-survey routes are registered earlier and win;
+                # unknown API paths must stay JSON 404, not SPA HTML.
+                if full_path.startswith(("api/", "docs", "openapi.json",
+                                         "redoc", "test-survey")):
+                    raise ApiError(404, "not_found", "not found")
+                candidate = (dist / full_path).resolve()
+                if (full_path and candidate.is_file()
+                        and dist.resolve() in candidate.parents):
+                    return FileResponse(candidate)
+                return FileResponse(index)
+        else:
+            print(f"[surveyflow] SURVEYFLOW_SERVE_FRONTEND=1 but no build at "
+                  f"{index}; run `npm --prefix frontend run build` first")
 
     return app
 

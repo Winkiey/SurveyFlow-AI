@@ -30,6 +30,11 @@ const dict = {
   backendDisconnected: { zh: '后端未连接', en: 'Backend not connected' },
   demoModeShort: { zh: '演示数据模式', en: 'Demo data mode' },
   exitDemo: { zh: '退出演示', en: 'Exit demo' },
+  accessPasswordTitle: { zh: '需要访问口令', en: 'Access password required' },
+  accessPasswordHint: { zh: '此部署已启用口令门禁，输入口令后继续。口令只发给本站后端校验，不存浏览器。', en: 'This deployment is password-protected. Enter the password to continue; it is only sent to this site backend for verification and is not stored in the browser.' },
+  accessPasswordPlaceholder: { zh: '访问口令', en: 'Access password' },
+  accessPasswordSubmit: { zh: '进入', en: 'Enter' },
+  accessPasswordWrong: { zh: '口令不正确', en: 'Wrong password' },
   footerNote: {
     zh: 'SurveyFlow AI · 所有生成样本均为合成数据，不得冒充真实受访者 · 仅用于授权测试与研究模拟',
     en: 'SurveyFlow AI · All generated samples are synthetic data and must not be presented as real respondents · For authorized testing and research simulation only',
@@ -39,6 +44,7 @@ const dict = {
   // ---- common ----
   synthetic: { zh: '合成数据 · LLM 模拟生成，非真实受访者', en: 'Synthetic data · LLM-simulated, not real respondents' },
   demo: { zh: '演示数据模式（Mock，未连接后端）', en: 'Demo mode (Mock, backend not connected)' },
+  pagesDemoBanner: { zh: '演示站 · 演示数据，后端功能需本地运行完整版', en: 'Demo site · demo data only; backend features require running the full version locally' },
   loading: { zh: '加载中…', en: 'Loading…' },
   empty: { zh: '暂无数据', en: 'No data' },
   retry: { zh: '重试', en: 'Retry' },
