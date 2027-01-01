@@ -61,6 +61,9 @@ __all__ = [
     "export_json",
     "export_xlsx",
     "export_html_report",
+    "export_pdf_report",
+    "export_wjx_xlsx",
+    "wjx_limits",
     "export_task",
     "sanitize_cell",
     "strip_secrets",
@@ -79,10 +82,18 @@ _MODE_COUNTER_CAP = 10000  # 文本题众数计数 distinct 上限
 _MAX_CELL_CHARS = 32767   # Excel 单元格字符上限
 
 
+# token 用量计数不是凭证：报告要展示 prompt/completion/total_tokens，
+# 白名单精确键名放行（值仍只应为数字，导出侧按数字渲染）。
+_USAGE_KEYS = {"prompt_tokens", "completion_tokens", "total_tokens",
+               "tokens", "token_count", "max_tokens"}
+
+
 @lru_cache(maxsize=4096)
 def _is_secret_key_str(key: str) -> bool:
     # 键名高度重复（每行同构），缓存判定结果免逐行扫标记表。
     k = key.lower()
+    if k in _USAGE_KEYS:
+        return False
     return k in ("key", "keys") or any(m in k for m in _SECRET_MARKERS)
 
 
@@ -748,10 +759,16 @@ def export_html_report(
     analysis: dict[str, Any] | None,
     survey: dict[str, Any] | None,
     path: str | Path,
+    task: dict[str, Any] | None = None,
 ) -> str:
-    """自包含 HTML 报告（内联 CSS + 表格 + SVG 条形图 + 合成来源声明）。"""
+    """自包含 HTML 报告（内联 CSS + 表格 + SVG 条形图 + 合成来源声明）。
+
+    一站式报告版式：概览（问卷/样本/模型/token）→ 自动结论 → 描述 →
+    信度（含 CITC）→ 效度（KMO/Bartlett/EFA 载荷）→ 相关 → 数据质量。
+    """
     analysis = strip_secrets(analysis or {})
     survey = strip_secrets(survey or {})
+    task = strip_secrets(task or {})
     title = html.escape(str(survey.get("title") or "SurveyFlow AI 分析报告"))
     descriptive = analysis.get("descriptive") or {}
     reliability = analysis.get("reliability") or {}
@@ -805,6 +822,59 @@ def export_html_report(
 
     warnings = "".join(f"<li>{html.escape(str(w))}</li>"
                        for w in reliability.get("warnings") or [])
+    usage = task.get("usage") or {}
+    token_text = (
+        f"输入 {usage.get('prompt_tokens')} / 输出 {usage.get('completion_tokens')}"
+        f" / 合计 {usage.get('total_tokens')}（调用 {usage.get('requests')} 次）"
+        if usage.get("recorded") else "未记录")
+    overview_html = (
+        "<h2>概览</h2><table><tbody>"
+        f"<tr><th>问卷</th><td>{html.escape(str(survey.get('title') or '—'))}</td></tr>"
+        f"<tr><th>题目数</th><td>{len(survey.get('questions', []))}</td></tr>"
+        f"<tr><th>合成样本量</th><td>{quality.get('n') or analysis.get('n') or '—'}</td></tr>"
+        f"<tr><th>模型</th><td>{html.escape(str(usage.get('provider') or task.get('provider') or '—'))}"
+        f" / {html.escape(str(usage.get('model') or task.get('model') or '—'))}</td></tr>"
+        f"<tr><th>Token 用量</th><td>{html.escape(token_text)}</td></tr>"
+        "</tbody></table>")
+    mark = {"ok": "✓", "warn": "!", "bad": "✗", "info": "·"}
+    conclusions = analysis.get("conclusions") or []
+    conclusions_html = ""
+    if conclusions:
+        items = "".join(
+            f"<li>{mark.get(c.get('level'), '·')} {html.escape(str(c.get('text')))}</li>"
+            for c in conclusions)
+        conclusions_html = f"<h2>自动结论</h2><ul>{items}</ul>"
+    citc = reliability.get("citc") or {}
+    citc_html = ""
+    if citc:
+        rows_html = "".join(
+            f"<tr><td>{html.escape(str(q))}</td><td>{_fmt(v)}</td>"
+            f"<td>{_fmt((reliability.get('alpha_if_deleted') or {}).get(q))}</td></tr>"
+            for q, v in citc.items())
+        citc_html = ("<h3>CITC 与删题 α</h3><table><thead><tr><th>题项</th>"
+                     f"<th>CITC</th><th>删题后 α</th></tr></thead><tbody>{rows_html}</tbody></table>")
+    kmo_r = analysis.get("kmo") or {}
+    bart = analysis.get("bartlett") or {}
+    efa_r = analysis.get("efa") or {}
+    loadings = efa_r.get("loadings") or {}
+    loadings_html = ""
+    if loadings:
+        factors = efa_r.get("factor_names") or []
+        head = "".join(f"<th>{html.escape(str(f))}</th>" for f in factors)
+        body = "".join(
+            "<tr><td>{}</td>{}</tr>".format(
+                html.escape(str(q)),
+                "".join(f"<td>{_fmt(v)}</td>" for v in vals))
+            for q, vals in loadings.items())
+        loadings_html = (f"<h3>EFA 载荷</h3><table><thead><tr><th>题项</th>{head}</tr></thead>"
+                         f"<tbody>{body}</tbody></table>")
+    validity_html = (
+        "<h2>效度分析</h2><table><tbody>"
+        f"<tr><th>KMO</th><td>{_fmt(kmo_r.get('overall'))} "
+        f"{html.escape(str(kmo_r.get('interpretation') or ''))}</td></tr>"
+        f"<tr><th>Bartlett χ²</th><td>{_fmt(bart.get('chi2'))}"
+        f"（df={bart.get('df', '—')}, p={_fmt(bart.get('p_value'))}）</td></tr>"
+        "</tbody></table>" + loadings_html)
     doc = f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -823,6 +893,8 @@ h1{{font-size:1.6rem}} h2{{margin-top:2rem}}
 <div class="notice"><strong>合成数据声明：</strong>{html.escape(SYNTHETIC_NOTICE)}
 <br>来源构成：{html.escape(json.dumps(quality.get("source_counts", {}), ensure_ascii=False))}
 （合成 {quality.get("synthetic_count", "—")} / 真实或未知 {quality.get("real_or_unknown_count", "—")}）</div>
+{overview_html}
+{conclusions_html}
 <h2>描述性统计</h2>
 <table><thead><tr><th>题号</th><th>有效 n</th><th>缺失率</th><th>均值</th>
 <th>中位数</th><th>标准差</th><th>偏度</th></tr></thead><tbody>{desc_rows}</tbody></table>
@@ -837,6 +909,8 @@ h1{{font-size:1.6rem}} h2{{margin-top:2rem}}
 <tr><th>解读</th><td style="text-align:left">{html.escape(str(reliability.get("interpretation", "暂无")))}</td></tr>
 </tbody></table>
 {f"<ul>{warnings}</ul>" if warnings else ""}
+{citc_html}
+{validity_html}
 {corr_html}
 <h2>数据质量</h2>
 <pre>{html.escape(json.dumps(quality, ensure_ascii=False, indent=2, default=str))}</pre>
@@ -845,6 +919,307 @@ h1{{font-size:1.6rem}} h2{{margin-top:2rem}}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(doc, encoding="utf-8")
+    return str(path)
+
+
+# --------------------------------------------------------------------------- #
+# 问卷星「Excel 导入答卷」格式
+# --------------------------------------------------------------------------- #
+# 官方限制（问卷星帮助中心 helpid=259，2027-01-02 核实）：免费版数据列数
+# ≤20、单次行数 ≤10000、文件 ≤2M、必须包含表头、不得合并单元格；一列唯一
+# 值 ≤20 可在导入时设为单选题。本格式只生成可由用户本人上传的文件，
+# 不做任何向问卷星正式问卷的自动提交。
+WJX_FREE_MAX_COLS = 20
+WJX_MAX_ROWS_PER_FILE = 10000
+WJX_MAX_FILE_BYTES = 2 * 1024 * 1024
+WJX_SOURCE_HEADER = "数据来源"
+WJX_SOURCE_VALUE = "synthetic 合成模拟"
+
+
+def wjx_limits(n_questions: int, n_rows: int,
+               include_source_col: bool = True) -> dict[str, Any]:
+    """问卷星导入限制自检：列/行超限与拆分建议（文件大小导出后实测）。"""
+    cols = n_questions + (1 if include_source_col else 0)
+    warnings: list[str] = []
+    if cols > WJX_FREE_MAX_COLS:
+        warnings.append(
+            f"共 {cols} 列，超过问卷星免费版 {WJX_FREE_MAX_COLS} 列上限，免费版导不进去；"
+            "按列拆分会破坏答卷完整性，不建议——请升级问卷星版本（专业版 50 列、"
+            "标准版及以上 100 列）或减少题目后重导。")
+    if n_rows > WJX_MAX_ROWS_PER_FILE:
+        parts = math.ceil(n_rows / WJX_MAX_ROWS_PER_FILE)
+        warnings.append(
+            f"共 {n_rows} 行，超过单次 {WJX_MAX_ROWS_PER_FILE} 行上限，"
+            f"已按行拆成 {parts} 个文件，请逐个上传。")
+    return {
+        "columns": cols, "rows": n_rows,
+        "free_max_cols": WJX_FREE_MAX_COLS,
+        "max_rows_per_file": WJX_MAX_ROWS_PER_FILE,
+        "max_file_bytes": WJX_MAX_FILE_BYTES,
+        "cols_over_free_limit": cols > WJX_FREE_MAX_COLS,
+        "rows_over_limit": n_rows > WJX_MAX_ROWS_PER_FILE,
+        "split_files": max(1, math.ceil(n_rows / WJX_MAX_ROWS_PER_FILE)) if n_rows else 1,
+        "warnings": warnings,
+    }
+
+
+def _wjx_cell(question: dict[str, Any], value: Any) -> Any:
+    """答卷单元格：选项填选项文本、量表/数值填分值、多选以「、」连接文本。"""
+    if value is None or value == "":
+        return ""
+    options = question.get("options") or []
+    by_id = {str(o.get("id")): o.get("text") for o in options if isinstance(o, dict)}
+    by_value = {str(o.get("value")): o.get("text") for o in options
+                if isinstance(o, dict) and o.get("value") is not None}
+    qtype = str(question.get("type") or "")
+
+    def one(v: Any) -> Any:
+        if qtype in ("likert", "likert7", "rating_scale", "rating", "slider", "number"):
+            num = _as_float(v)
+            if num is not None:
+                return int(num) if float(num).is_integer() else num
+        if str(v) in by_id:
+            return by_id[str(v)]
+        # 值本身已是选项文本时原样保留；是选项 value 编码时换成文本
+        texts = {str(o.get("text")) for o in options if isinstance(o, dict)}
+        if str(v) not in texts and str(v) in by_value:
+            return by_value[str(v)]
+        return v
+
+    if isinstance(value, (list, tuple)):
+        return "、".join(str(one(v)) for v in value)
+    if isinstance(value, dict):  # 矩阵题 {行: 值}
+        return "；".join(f"{k}:{one(v)}" for k, v in value.items())
+    return one(value)
+
+
+def _write_wjx_chunk(rows: list[dict[str, Any]], questions: list[dict[str, Any]],
+                     path: Path, include_source_col: bool) -> None:
+    import xlsxwriter
+
+    wb = xlsxwriter.Workbook(str(path), {"constant_memory": True})
+    ws = wb.add_worksheet("答卷")
+    headers = [f"{i + 1}.{q.get('title') or q.get('id')}" for i, q in enumerate(questions)]
+    if include_source_col:
+        headers.append(WJX_SOURCE_HEADER)
+    for c, h in enumerate(headers):
+        ws.write(0, c, sanitize_cell(h))
+    for r, flat in enumerate(rows, start=1):
+        for c, q in enumerate(questions):
+            v = _wjx_cell(q, flat.get(q.get("id")))
+            if isinstance(v, str):
+                v = sanitize_cell(v)[:_MAX_CELL_CHARS]
+            ws.write(r, c, v)
+        if include_source_col:
+            ws.write(r, len(questions), WJX_SOURCE_VALUE)
+    wb.close()
+
+
+def export_wjx_xlsx(samples: Any, survey: dict[str, Any] | None,
+                    out_dir: str | Path, *, task_id: str = "task",
+                    include_source_col: bool = True) -> list[str]:
+    """问卷星 Excel 导入答卷文件（可多份）：表头=题号.标题，每行一份答卷，
+    无 sample_id 等元数据列；合成标识在文件名与可选「数据来源」列。
+    行数 >10000 按行拆分；单文件 >2M 继续对半拆行（下限 100 行/份）。"""
+    survey = strip_secrets(survey or {})
+    questions = [q for q in survey.get("questions", []) if isinstance(q, dict)]
+    if not questions:
+        raise ValueError("问卷星格式导出需要问卷结构（题目列表为空）")
+    rows = list(_iter_flat(samples))
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    chunks = [rows[i:i + WJX_MAX_ROWS_PER_FILE]
+              for i in range(0, max(len(rows), 1), WJX_MAX_ROWS_PER_FILE)] or [[]]
+
+    def write_chunk(chunk: list[dict[str, Any]], suffix: str) -> list[str]:
+        path = out / f"{task_id}_wjx_synthetic_import{suffix}.xlsx"
+        _write_wjx_chunk(chunk, questions, path, include_source_col)
+        if path.stat().st_size > WJX_MAX_FILE_BYTES and len(chunk) > 100:
+            path.unlink(missing_ok=True)
+            half = len(chunk) // 2
+            return (write_chunk(chunk[:half], suffix + "a")
+                    + write_chunk(chunk[half:], suffix + "b"))
+        return [str(path)]
+
+    paths: list[str] = []
+    for i, chunk in enumerate(chunks):
+        suffix = f"_part{i + 1}" if len(chunks) > 1 else ""
+        paths.extend(write_chunk(chunk, suffix))
+    return paths
+
+
+# --------------------------------------------------------------------------- #
+# PDF 报告（reportlab + 内置 STSong-Light 中文字体，无需外部字体文件）
+# --------------------------------------------------------------------------- #
+def export_pdf_report(analysis: dict[str, Any] | None,
+                      survey: dict[str, Any] | None,
+                      task: dict[str, Any] | None,
+                      path: str | Path) -> str:
+    """一站式报告 PDF：问卷/样本/模型用量/合成声明/描述/信度/效度/相关/
+    数据质量/自动结论。analysis 含 conclusions 时一并呈现。"""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    try:
+        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    except Exception:  # 已注册时重复注册会抛错，忽略
+        pass
+    analysis = strip_secrets(analysis or {})
+    survey = strip_secrets(survey or {})
+    task = strip_secrets(task or {})
+    usage = task.get("usage") or {}
+    rel = analysis.get("reliability") or {}
+    desc = analysis.get("descriptive") or {}
+    corr = analysis.get("correlation") or {}
+    kmo_r = analysis.get("kmo") or {}
+    bart = analysis.get("bartlett") or {}
+    efa_r = analysis.get("efa") or {}
+    quality = analysis.get("data_quality") or {}
+    titles = {q.get("id"): q.get("title") for q in survey.get("questions", [])
+              if isinstance(q, dict)}
+
+    def esc(v: Any) -> str:
+        return html.escape("—" if v is None else str(v))
+
+    def num(v: Any, d: int = 3) -> str:
+        return f"{v:.{d}f}" if isinstance(v, (int, float)) else esc(v)
+
+    styles = {
+        "h1": ParagraphStyle("h1", fontName="STSong-Light", fontSize=18, leading=24),
+        "h2": ParagraphStyle("h2", fontName="STSong-Light", fontSize=13, leading=18,
+                             spaceBefore=14, spaceAfter=6),
+        "body": ParagraphStyle("body", fontName="STSong-Light", fontSize=10, leading=15),
+        "cell": ParagraphStyle("cell", fontName="STSong-Light", fontSize=9, leading=12),
+    }
+    P = lambda t, s="body": Paragraph(t, styles[s])  # noqa: E731
+
+    def table(headers: list[str], rows: list[list[str]]) -> Table:
+        data = [[P(f"<b>{esc(h)}</b>", "cell") for h in headers]]
+        data += [[P(esc(c), "cell") for c in row] for row in rows]
+        t = Table(data, repeatRows=1, hAlign="LEFT")
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2F5597")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#B0B7C3")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        return t
+
+    story: list[Any] = []
+    story.append(P(esc(survey.get("title") or "SurveyFlow AI 分析报告"), "h1"))
+    story.append(Spacer(1, 4 * mm))
+    story.append(P(f"<b>合成数据声明：</b>{esc(SYNTHETIC_NOTICE)}"))
+    story.append(P("概览", "h2"))
+    overview = [
+        ["问卷", str(survey.get("title") or "—")],
+        ["题目数", str(len(survey.get("questions", [])))],
+        ["合成样本量", str(quality.get("n") or analysis.get("n") or task.get("completed") or "—")],
+        ["模型", f"{usage.get('provider') or task.get('provider') or '—'} / "
+                 f"{usage.get('model') or task.get('model') or '—'}"],
+        ["Token 用量", (f"输入 {usage.get('prompt_tokens')} / 输出 {usage.get('completion_tokens')}"
+                        f" / 合计 {usage.get('total_tokens')}（调用 {usage.get('requests')} 次）"
+                        if usage.get("recorded") else "未记录")],
+        ["任务", str(task.get("name") or task.get("id") or "—")],
+    ]
+    story.append(table(["项目", "内容"], overview))
+
+    conclusions = analysis.get("conclusions") or []
+    if conclusions:
+        story.append(P("自动结论", "h2"))
+        mark = {"ok": "✓", "warn": "!", "bad": "✗", "info": "·"}
+        for c in conclusions:
+            story.append(P(f"{mark.get(c.get('level'), '·')} {esc(c.get('text'))}"))
+
+    story.append(P("描述性统计", "h2"))
+    desc_rows = [[f"{q} {titles.get(q) or ''}".strip(), str(d.get("valid", "—")),
+                  num(d.get("mean"), 2), num(d.get("std"), 2),
+                  f"{num(d.get('min'), 1)}–{num(d.get('max'), 1)}" if d.get("min") is not None else "—",
+                  str(d.get("mode") if d.get("mode") is not None else "—")]
+                 for q, d in desc.items() if isinstance(d, dict)]
+    story.append(table(["题项", "有效 n", "均值", "标准差", "范围", "众数"],
+                       desc_rows or [["暂无", "—", "—", "—", "—", "—"]]))
+
+    story.append(P("信度分析", "h2"))
+    if rel.get("applicable") is False or rel.get("alpha") is None:
+        story.append(P(f"不可计算：{esc(rel.get('error') or '无量表题或样本不足')}"))
+    else:
+        story.append(table(["指标", "值"], [
+            ["Cronbach's α", num(rel.get("alpha"))],
+            ["标准化 α", num(rel.get("standardized_alpha"))],
+            ["McDonald's ω", f"{num(rel.get('mcdonalds_omega'))}（{rel.get('omega_method', '单因子近似')}）"],
+            ["样本量 n / 题数 k", f"{rel.get('n', '—')} / {rel.get('k', '—')}"],
+            ["参与题项", ", ".join(rel.get("question_ids") or [])],
+            ["解读", str(rel.get("interpretation") or "—")],
+        ]))
+        citc = rel.get("citc") or {}
+        if citc:
+            story.append(Spacer(1, 3 * mm))
+            story.append(table(
+                ["题项", "CITC", "删题后 α"],
+                [[f"{q} {titles.get(q) or ''}".strip(), num(v),
+                  num((rel.get("alpha_if_deleted") or {}).get(q))]
+                 for q, v in citc.items()]))
+        for name, d in (rel.get("per_dimension") or {}).items():
+            if isinstance(d, dict):
+                story.append(P(f"维度「{esc(name)}」α={num(d.get('alpha'))}"
+                               f"（k={d.get('k', '—')}, n={d.get('n', '—')}）"))
+
+    story.append(P("效度分析（KMO / Bartlett / EFA）", "h2"))
+    bart_p = bart.get("p_value")
+    bart_p_text = "<0.001" if isinstance(bart_p, (int, float)) and bart_p < 0.001 \
+        else num(bart_p)
+    story.append(table(["指标", "值"], [
+        ["KMO", f"{num(kmo_r.get('overall'))} {kmo_r.get('interpretation') or ''}"],
+        ["Bartlett χ²", f"{num(bart.get('chi2'), 1)}（df={bart.get('df', '—')}, "
+                        f"p={bart_p_text}）"],
+    ]))
+    loadings = efa_r.get("loadings") or {}
+    if loadings:
+        factors = efa_r.get("factor_names") or []
+        story.append(Spacer(1, 3 * mm))
+        story.append(table(["题项", *factors],
+                           [[f"{q} {titles.get(q) or ''}".strip(),
+                             *[num(v, 2) for v in vals]]
+                            for q, vals in loadings.items()]))
+        if efa_r.get("eigenvalues"):
+            story.append(P("特征值：" + ", ".join(num(v, 2) for v in efa_r["eigenvalues"])))
+
+    corr_qids = corr.get("question_ids") or []
+    corr_matrix = corr.get("matrix") or []
+    if corr_qids and corr_matrix:
+        story.append(P(f"相关性矩阵（{corr.get('method', 'pearson')}）", "h2"))
+        story.append(table(["", *corr_qids],
+                           [[corr_qids[i], *[num(v, 2) for v in row]]
+                            for i, row in enumerate(corr_matrix)]))
+
+    story.append(P("数据质量", "h2"))
+    story.append(table(["项目", "值"], [
+        ["样本量", str(quality.get("n", "—"))],
+        ["完全重复答卷行", str(quality.get("duplicate_answer_rows", "—"))],
+        ["直线作答", str(quality.get("straightline_count", "—"))],
+        ["整体缺失率", f"{quality['missing_rate_overall']:.1%}"
+         if isinstance(quality.get("missing_rate_overall"), (int, float)) else "—"],
+        ["来源构成", json.dumps(quality.get("source_counts", {}), ensure_ascii=False)],
+    ]))
+    story.append(Spacer(1, 6 * mm))
+    story.append(P("本报告由 SurveyFlow AI 生成；统计数值由确定性公式计算，"
+                   "LLM 未参与生成统计数值。全部样本为合成数据，不得冒充真实受访者。"))
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = SimpleDocTemplate(str(path), pagesize=A4,
+                            leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=16 * mm, bottomMargin=16 * mm,
+                            title=str(survey.get("title") or "SurveyFlow AI 报告"),
+                            author="SurveyFlow AI (synthetic data)")
+    doc.build(story)
     return str(path)
 
 
@@ -858,6 +1233,7 @@ def export_task(
     analysis: dict[str, Any] | None,
     formats: list[str] | None,
     out_dir: str | Path,
+    options: dict[str, Any] | None = None,
 ) -> list[str]:
     """按 formats 导出任务文件，返回文件路径列表。未知格式抛 ValueError。
 
@@ -871,7 +1247,7 @@ def export_task(
     task_id = re.sub(r"[^A-Za-z0-9_.-]+", "_",
                      str(task.get("id") or task.get("task_id") or "task"))
     fmt_list = [str(f).lower().lstrip(".") for f in formats or ["csv"]]
-    consuming = [f for f in fmt_list if f in ("csv", "json", "xlsx", "excel")]
+    consuming = [f for f in fmt_list if f in ("csv", "json", "xlsx", "excel", "wjx", "wjx_xlsx")]
     if len(consuming) > 1 and samples is not None \
             and not isinstance(samples, (list, tuple, dict)) \
             and not callable(samples):
@@ -897,7 +1273,17 @@ def export_task(
                                      out / f"{task_id}_report.xlsx"))
         elif fmt in ("html", "htm"):
             paths.append(export_html_report(analysis, survey,
-                                            out / f"{task_id}_report.html"))
+                                            out / f"{task_id}_report.html",
+                                            task=task))
+        elif fmt == "pdf":
+            paths.append(export_pdf_report(analysis, survey, task,
+                                           out / f"{task_id}_report.pdf"))
+        elif fmt in ("wjx", "wjx_xlsx"):
+            paths.extend(export_wjx_xlsx(
+                samples, survey, out, task_id=task_id,
+                include_source_col=bool((options or {}).get(
+                    "include_source_col", True))))
         else:
-            raise ValueError(f"不支持的导出格式：{fmt}（支持 csv/json/xlsx/html）")
+            raise ValueError(
+                f"不支持的导出格式：{fmt}（支持 csv/json/xlsx/html/pdf/wjx）")
     return paths

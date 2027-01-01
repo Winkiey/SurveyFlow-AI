@@ -134,4 +134,4 @@ def test_export_task_formats(tmp_path):
     assert "sk-x" not in json_text
     assert "合成" in json_text
     with pytest.raises(ValueError, match="不支持的导出格式"):
-        export_task({}, ROWS, SURVEY, analysis, ["pdf"], tmp_path / "out2")
+        export_task({}, ROWS, SURVEY, analysis, ["docx"], tmp_path / "out2")

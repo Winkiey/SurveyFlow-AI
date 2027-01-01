@@ -23,7 +23,7 @@ export default function History(){
       <Button variant="ghost" onClick={()=>setSnapshot(x)}>{t('configSnapshot')}</Button>
       <Button variant="ghost" onClick={()=>copyTask(x)}><Copy size={14}/>{t('copy')}</Button>
       <Button variant="ghost" onClick={()=>restore(x)}><RotateCcw size={14}/>{t('restore')}</Button>
-      <Link to="/analysis"><Button variant="ghost"><FileBarChart size={14}/>{t('report')}</Button></Link>
+      <Link to={`/pipeline/${x.id}`}><Button variant="ghost"><FileBarChart size={14}/>{t('pipeGenerateReport')}</Button></Link>
       <Button variant="ghost" onClick={()=>exportTask(x)}><Download size={14}/>{t('export')}</Button>
       <Button variant="ghost" onClick={async()=>{if(!confirm(t('confirmDeleteTask')))return;try{await api.deleteTask(x.id);setMsg(t('taskDeleted'));qc.invalidateQueries();}catch(e:any){setMsg(t('deleteFailed',{message:e.message}));}}}><Trash2 size={14}/>{t('delete')}</Button>
     </div></td></tr>))}</tbody></table></div></Card>)}

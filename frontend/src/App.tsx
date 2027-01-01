@@ -26,7 +26,7 @@ function AccessGate(){
     {err&&<p className="text-sm mt-2" style={{color:'var(--color-error)'}}>{t('accessPasswordWrong')}</p>}
     <Button className="w-full mt-4" onClick={submit}>{t('accessPasswordSubmit')}</Button></Card></div>);
 }
-const Dashboard=lazy(()=>import('./pages/Dashboard')); const Wizard=lazy(()=>import('./pages/Wizard'));
+const Dashboard=lazy(()=>import('./pages/Dashboard')); const Wizard=lazy(()=>import('./pages/Wizard')); const Pipeline=lazy(()=>import('./pages/Pipeline'));
 const Monitor=lazy(()=>import('./pages/Monitor')); const Models=lazy(()=>import('./pages/Models'));
 const Surveys=lazy(()=>import('./pages/Surveys')); const DataPage=lazy(()=>import('./pages/DataPage'));
 const Analysis=lazy(()=>import('./pages/Analysis')); const History=lazy(()=>import('./pages/History'));
@@ -38,6 +38,7 @@ export default function App(){
   return(<Router><AccessGate/><Suspense fallback={<Loading/>}><Routes><Route element={<AppLayout/>}>
     <Route index element={<Dashboard/>}/>
     <Route path="tasks/new" element={<Wizard/>}/>
+    <Route path="pipeline" element={<Pipeline/>}/><Route path="pipeline/:taskId" element={<Pipeline/>}/>
     <Route path="monitor" element={<Monitor/>}/><Route path="monitor/:id" element={<Monitor/>}/>
     <Route path="models" element={<Models/>}/><Route path="surveys" element={<Surveys/>}/>
     <Route path="data" element={<DataPage/>}/><Route path="analysis" element={<Analysis/>}/>

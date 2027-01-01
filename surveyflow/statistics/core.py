@@ -988,3 +988,119 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
         except Exception as exc:  # 子分析失败不拖垮整体
             result[key] = {"applicable": False, "error": f"{type(exc).__name__}: {exc}"}
     return _clean(result)
+
+
+# --------------------------------------------------------------------------- #
+# 自动结论（确定性规则，LLM 不参与；code+params 供前端 i18n，text 为中文版）
+# --------------------------------------------------------------------------- #
+def build_conclusions(analysis: dict[str, Any] | None,
+                      survey: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """从完整分析结果生成可读结论：达标判断、低 CITC 点名、改进建议。
+
+    每条 {code, level: ok|warn|bad|info, params, text}。只陈述指标事实与
+    通用方法学建议，绝不建议删改/筛选数据去凑信效度。
+    """
+    a = analysis or {}
+    titles = {q.get("id"): q.get("title") for q in (survey or {}).get("questions", [])
+              if isinstance(q, dict)}
+
+    def label(qid: str) -> str:
+        t = titles.get(qid)
+        return f"{qid}（{t}）" if t else str(qid)
+
+    out: list[dict[str, Any]] = []
+
+    def add(code: str, level: str, text: str, **params: Any) -> None:
+        out.append({"code": code, "level": level, "params": params, "text": text})
+
+    rel = a.get("reliability") or {}
+    alpha = rel.get("alpha")
+    if rel.get("applicable") is False or alpha is None:
+        add("alpha_na", "warn",
+            f"信度不可计算：{rel.get('error') or '无量表题或有效样本不足'}"
+            "请确认问卷含数值量表题（如 1–5 分），或在维度配置中写明题号。")
+    else:
+        if alpha >= 0.8:
+            add("alpha_good", "ok",
+                f"Cronbach's α={alpha:.3f}（≥0.80），量表内部一致性良好。", alpha=round(alpha, 3))
+        elif alpha >= 0.7:
+            add("alpha_ok", "ok",
+                f"Cronbach's α={alpha:.3f}（0.70–0.80），内部一致性可接受。", alpha=round(alpha, 3))
+        elif alpha >= 0.6:
+            add("alpha_marginal", "warn",
+                f"Cronbach's α={alpha:.3f}（0.60–0.70），内部一致性勉强，"
+                "建议检查题项表述与维度划分后再正式施测。", alpha=round(alpha, 3))
+        else:
+            add("alpha_low", "bad",
+                f"Cronbach's α={alpha:.3f}（<0.60），内部一致性不足：题项可能混了不同维度、"
+                "存在未标注的反向题，或模拟生成时一致性约束太弱。"
+                "建议先核对反向题与维度划分，不要靠删数据凑指标。", alpha=round(alpha, 3))
+        citc = rel.get("citc") or {}
+        low = sorted(((q, v) for q, v in citc.items() if v is not None and v < 0.3),
+                     key=lambda x: x[1])
+        if low:
+            names = "、".join(f"{label(q)} CITC={v:.3f}" for q, v in low)
+            add("citc_low", "warn",
+                f"以下题项与总分一致性弱（CITC<0.30）：{names}。"
+                "优先检查这些题是否为反向题未标注、或不属于同一维度；"
+                "删题 α 仅供参考，是否删题应由题意决定。",
+                items=[q for q, _ in low])
+        neg = [q for q, v in citc.items() if v is not None and v < 0]
+        if neg:
+            add("citc_negative", "bad",
+                f"题项 {'、'.join(label(q) for q in neg)} 的 CITC 为负，"
+                "高度怀疑是反向题未做反向计分，请核对后重跑。",
+                items=neg)
+        for name, d in (rel.get("per_dimension") or {}).items():
+            if isinstance(d, dict) and d.get("alpha") is not None and d["alpha"] < 0.7:
+                add("dimension_low", "warn",
+                    f"维度「{name}」α={d['alpha']:.3f}（<0.70），该维度题项一致性偏弱。",
+                    dimension=name, alpha=round(d["alpha"], 3))
+
+    kmo_r = a.get("kmo") or {}
+    kmo_v = kmo_r.get("overall")
+    if kmo_v is None:
+        add("kmo_na", "info", "KMO 不可计算（数值题不足或相关矩阵奇异），效度判断缺失。")
+    elif kmo_v >= 0.7:
+        add("kmo_good", "ok", f"KMO={kmo_v:.3f}（≥0.70），适合做因子分析。", kmo=round(kmo_v, 3))
+    elif kmo_v >= 0.6:
+        add("kmo_ok", "warn", f"KMO={kmo_v:.3f}（0.60–0.70），勉强适合因子分析。", kmo=round(kmo_v, 3))
+    else:
+        add("kmo_low", "bad",
+            f"KMO={kmo_v:.3f}（<0.60），不适合做因子分析：题间偏相关太强，"
+            "建议增加题项或检查维度结构。", kmo=round(kmo_v, 3))
+
+    bart = a.get("bartlett") or {}
+    pv = bart.get("p_value")
+    if pv is not None:
+        if pv < 0.05:
+            add("bartlett_ok", "ok",
+                f"Bartlett 球形检验 p={'<0.001' if pv < 0.001 else f'{pv:.3f}'}（<0.05），"
+                "相关矩阵不是单位阵，可以做因子分析。", p=pv)
+        else:
+            add("bartlett_ns", "bad",
+                f"Bartlett 球形检验 p={pv:.3f}（≥0.05），题间相关太弱，不适合因子分析。", p=pv)
+
+    quality = a.get("data_quality") or {}
+    n = quality.get("n") or a.get("n") or 0
+    dup = quality.get("duplicate_answer_rows") or 0
+    if dup:
+        add("duplicates", "warn" if n and dup / n > 0.05 else "info",
+            f"有 {dup} 行答卷与其它行完全重复（共 {n} 行）；已如实保留未删除，"
+            "正式分析前请判断是否为模拟趋同。", duplicates=dup, n=n)
+    miss = quality.get("missing_rate_overall")
+    if miss is not None and miss > 0.05:
+        add("missing_high", "warn",
+            f"整体缺失率 {miss:.1%}（>5%），请检查跳题逻辑与必答设置。", rate=round(miss, 4))
+    straight = quality.get("straightline_count") or 0
+    if straight:
+        add("straightline", "info",
+            f"{straight} 份答卷在数值题上全部同分（直线作答），已标记保留未删除。",
+            count=straight)
+    if n and n < 100:
+        add("small_n", "warn",
+            f"样本量 n={n} 偏小，信效度估计不稳定；正式结论建议 n≥200。", n=n)
+    add("synthetic_notice", "info",
+        "本报告全部样本为 LLM 合成模拟数据，统计结果只反映模拟生成机制，"
+        "不得冒充真实受访者数据或用于正式研究结论。")
+    return out

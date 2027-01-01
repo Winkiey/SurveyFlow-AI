@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'; import { useParams, Link } from 'react-router-dom'; import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pause, Play, Square, RotateCcw, Download } from 'lucide-react';
+import { Pause, Play, Square, RotateCcw, Download, FileBarChart } from 'lucide-react';
 import { api } from '../api/client'; import { Button, Card, PageTitle, Loading, Empty, ErrorState, SyntheticBanner, Badge, Progress, statusTone, Select } from '../components/ui';
 import { fmtNum, fmtMoney, fmtPct, fmtDuration, asList } from '../utils/format'; import { useAppStore } from '../stores/appStore';
 import { useT, useLang, statusLabel, translate, type I18nKey } from '../utils/i18n'; import { tokenLabel } from '../utils/usage';
@@ -44,6 +44,7 @@ export default function Monitor(){
         <Button variant="outline" disabled={taskData.status!=='PAUSED'} onClick={()=>act('resume')}><Play size={16}/>{t('resume')}</Button>
         <Button variant="danger" disabled={['COMPLETED','CANCELLED','FAILED'].includes(taskData.status)} onClick={()=>{if(confirm(t('confirmStopTask')))act('cancel');}}><Square size={16}/>{t('stop')}</Button>
         <Button variant="outline" disabled={taskData.failed_count===0&&taskData.status!=='FAILED'} onClick={()=>act('retry')}><RotateCcw size={16}/>{t('retryFailed')}</Button>
+        <Link to={`/pipeline/${id}`}><Button><FileBarChart size={16}/>{t('pipeGenerateReport')}</Button></Link>
         <Button variant="outline" onClick={doExport}><Download size={16}/>{t('export')}</Button>
         <Link to="/data"><Button variant="ghost">{t('viewData')}</Button></Link>
       </div></Card>

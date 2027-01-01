@@ -1,7 +1,7 @@
 import { asList, unwrap } from '../utils/format';
 import { useAppStore } from '../stores/appStore';
 import { tr } from '../utils/i18n';
-import { demoAnalysisFor, demoLogsFor, demoModelsFor, demoSamplesFor, demoSurveyFor, demoTasksFor } from '../utils/mock';
+import { demoAnalysisFor, demoLogsFor, demoModelsFor, demoReportFor, demoSamplesFor, demoSurveyFor, demoTasksFor } from '../utils/mock';
 import type { AnyRecord, Dataset, ModelConfig, Survey, Task } from '../types';
 
 const BASE = (import.meta as any).env?.VITE_API_BASE || '/api/v1';
@@ -54,6 +54,8 @@ export const api = {
   importDataset: async(file:File)=>{ if(demo())return {id:'demo-dataset-'+Date.now(),name:file.name,demo:true}; const fd=new FormData(); fd.append('file',file); const res=await fetch(BASE+'/datasets/import',{method:'POST',body:fd}); if(!res.ok)throw new ApiError(tr('apiUploadFailed',{status:res.status}),res.status); return unwrap(await res.json().catch(()=>({}))); },
   analysis: async(kind:string,body:AnyRecord)=> demo()?{...(demoAnalysisFor(lang()) as any)[kind],demo:true}:post(`/analysis/${kind}`,body),
   getReport: async(id:string)=> demo()?{id,demo:true,...demoAnalysisFor(lang())}:request<any>(`/reports/${id}`),
+  // 一站式报告聚合：任务+用量+问卷+全量统计+结论+问卷星限制（后端现算）
+  getTaskReport: async(taskId:string,body?:AnyRecord)=> demo()?demoReportFor(lang()):post(`/tasks/${taskId}/report`,body??{}),
   createExport: async(body:AnyRecord)=>{ if(demo())return {id:'demo-export',demo:true,message:tr('demoNoRealFile')}; const r=await post('/exports',body); return {...r,id:r?.id??r?.exports?.[0]?.id}; },
   deleteTask: async(id:string)=> demo()?{ok:true}:request(`/tasks/${id}`,{method:'DELETE'}),
   exportDownloadUrl: (id:string)=> `${BASE}/exports/${id}/download`,

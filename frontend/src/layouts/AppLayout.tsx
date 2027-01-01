@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, PlusCircle, Activity, Cpu, FileQuestion, Database, BarChart3, History, Settings, Moon, Sun, PanelLeft, FlaskConical } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, Workflow, Activity, Cpu, FileQuestion, Database, BarChart3, History, Settings, Moon, Sun, PanelLeft, FlaskConical } from 'lucide-react';
 import { useAppStore, PAGES_DEMO } from '../stores/appStore';
 import { useT } from '../utils/i18n';
 import { useQuery } from '@tanstack/react-query';
@@ -9,7 +9,7 @@ export default function AppLayout(){
   const {lang,setLang,theme,setTheme,collapsed,toggleCollapsed,demoMode,setDemoMode}=useAppStore();
   const t=useT(); const nav=useNavigate();
   const health=useQuery({queryKey:['health',demoMode],queryFn:api.health,retry:false});
-  const items=[{to:'/',icon:LayoutDashboard,label:t('dashboard')},{to:'/tasks/new',icon:PlusCircle,label:t('newTask')},{to:'/monitor',icon:Activity,label:t('monitor')},{to:'/models',icon:Cpu,label:t('models')},{to:'/surveys',icon:FileQuestion,label:t('surveys')},{to:'/data',icon:Database,label:t('data')},{to:'/analysis',icon:BarChart3,label:t('analysis')},{to:'/history',icon:History,label:t('history')},{to:'/settings',icon:Settings,label:t('settings')}];
+  const items=[{to:'/',icon:LayoutDashboard,label:t('dashboard')},{to:'/pipeline',icon:Workflow,label:t('pipeline')},{to:'/tasks/new',icon:PlusCircle,label:t('newTask')},{to:'/monitor',icon:Activity,label:t('monitor')},{to:'/models',icon:Cpu,label:t('models')},{to:'/surveys',icon:FileQuestion,label:t('surveys')},{to:'/data',icon:Database,label:t('data')},{to:'/analysis',icon:BarChart3,label:t('analysis')},{to:'/history',icon:History,label:t('history')},{to:'/settings',icon:Settings,label:t('settings')}];
   return(<div className="min-h-screen flex">
     <aside className="shrink-0 border-r flex flex-col" style={{width:collapsed?64:220,background:'var(--color-surface)',borderColor:'var(--color-border)'}}>
       <div className="p-4 flex items-center gap-2"><FlaskConical style={{color:'var(--color-primary)'}}/>{!collapsed&&<div><div className="font-bold">SurveyFlow AI</div><div className="text-xs" style={{color:'var(--color-secondary)'}}>{t('appTagline')}</div></div>}</div>

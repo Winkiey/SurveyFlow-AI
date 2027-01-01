@@ -188,3 +188,64 @@ def test_task_usage_exposed_mock_offline_and_unrecorded(client):
     listed = client.get("/api/v1/tasks").json()["data"]["items"]
     mine = [x for x in listed if x["id"] == task["id"]][0]
     assert mine["total_tokens"] == 0 and mine["usage"]["offline"] is True
+
+
+def test_pipeline_one_stop_report_and_exports(client):
+    """一站式：Mock 100 条 → 自动统计报告 → PDF/HTML/Excel/CSV/问卷星下载。"""
+    survey = {"title": "一站式测试问卷", "questions": [
+        {"id": "q1", "type": "single_choice", "title": "性别",
+         "options": [{"id": "m", "text": "男", "value": 1},
+                     {"id": "f", "text": "女", "value": 2}]},
+        *[{"id": f"q{j}", "type": "likert", "title": f"量表题{j}",
+           "scale_min": 1, "scale_max": 5} for j in range(2, 8)],
+    ]}
+    created = client.post("/api/v1/surveys", json=survey)
+    assert created.status_code == 201, created.text
+    survey_id = created.json()["data"]["id"]
+    task = client.post("/api/v1/tasks", json={
+        "survey_id": survey_id,
+        "config": {"name": "一站式任务", "sample_count": 100, "batch_size": 20,
+                   "concurrency": 4, "random_seed": 11,
+                   "model_profile_id": "mock-default"}})
+    assert task.status_code == 201, task.text
+    task_id = task.json()["data"]["id"]
+
+    # 没样本时报告明确报错，不出空报告
+    empty = client.get(f"/api/v1/tasks/{task_id}/report")
+    assert empty.status_code == 400
+    assert empty.json()["error"]["code"] == "no_samples"
+
+    assert client.post(f"/api/v1/tasks/{task_id}/start").status_code == 200
+    done = wait_task(client, task_id)
+    assert done["status"] == "completed" and done["completed"] == 100
+    assert done["usage"]["offline"] is True and done["total_tokens"] == 0
+
+    report = client.get(f"/api/v1/tasks/{task_id}/report")
+    assert report.status_code == 200, report.text
+    data = report.json()["data"]
+    assert data["sample_count"] == 100 and data["source"] == "synthetic"
+    assert data["survey"]["title"] == "一站式测试问卷"
+    assert data["task"]["usage"]["recorded"] is True
+    analysis = data["analysis"]
+    for key in ("descriptive", "reliability", "correlation", "kmo",
+                "bartlett", "efa", "data_quality", "conclusions"):
+        assert key in analysis, key
+    assert analysis["reliability"]["alpha"] is not None
+    assert data["conclusions"][-1]["code"] == "synthetic_notice"
+    assert data["wjx_limits"]["columns"] == 8  # 7 题 + 数据来源列
+    assert data["wjx_limits"]["warnings"] == []
+
+    exported = client.post("/api/v1/exports", json={
+        "task_id": task_id,
+        "formats": ["pdf", "html", "xlsx", "csv", "wjx"]})
+    assert exported.status_code == 201, exported.text
+    exports = exported.json()["data"]["exports"]
+    assert len(exports) == 5
+    by_name = {e["file_name"]: e for e in exports}
+    pdf_name = next(n for n in by_name if n.endswith(".pdf"))
+    pdf = client.get(by_name[pdf_name]["download_url"])
+    assert pdf.content[:5] == b"%PDF-"
+    wjx_name = next(n for n in by_name if "wjx" in n)
+    assert "synthetic" in wjx_name
+    wjx = client.get(by_name[wjx_name]["download_url"])
+    assert wjx.status_code == 200 and len(wjx.content) > 1000

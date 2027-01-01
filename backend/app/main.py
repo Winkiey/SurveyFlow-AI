@@ -1167,14 +1167,69 @@ def create_app(database_url: str | None = None,
             return handler
         app.post(f"{API}/analysis/{_kind}")(_make())
 
+    # ------------------------------------------------- one-stop report
+    def build_task_report(task_id: str, body: dict | None = None) -> dict:
+        """一站式报告聚合：任务+用量+问卷+全量统计+自动结论+问卷星限制。
+
+        流水线页与已有任务「生成报告」共用；统计现算现存（kind=full），
+        不依赖用户先导出再导入。样本为 0 时明确报错，不出空报告。
+        """
+        body = body or {}
+        with db() as s:
+            task = get_task_or_404(s, task_id)
+            survey = survey_dict(get_survey_or_404(s, task.survey_id))
+            task_info = task_dict(task, s)
+            sample_count = s.scalar(select(func.count()).select_from(
+                dbm.SampleRow).where(dbm.SampleRow.task_id == task_id)) or 0
+        if sample_count == 0:
+            raise ApiError(400, "no_samples",
+                           "该任务还没有合成样本，先运行生成再出报告。")
+        analysis_body: dict[str, Any] = {"task_id": task_id}
+        for key in ("dimensions", "reverse_ids", "reverse_items",
+                    "missing_strategy", "n_factors"):
+            if body.get(key) is not None:
+                analysis_body[key] = body[key]
+        analysis = run_analysis("full", analysis_body)
+        from surveyflow.statistics import build_conclusions
+        conclusions = build_conclusions(analysis, survey)
+        analysis = {**analysis, "conclusions": conclusions}
+        from surveyflow.exporters import wjx_limits
+        include_source = bool(body.get("include_source_col", True))
+        return {
+            "task": task_info,
+            "survey": survey,
+            "sample_count": sample_count,
+            "analysis": analysis,
+            "conclusions": conclusions,
+            "wjx_limits": wjx_limits(len(survey.get("questions", [])),
+                                     sample_count, include_source),
+            "source": "synthetic",
+            "synthetic_data_notice": (
+                "全部样本为 LLM 合成模拟数据（source=synthetic），"
+                "不得冒充真实受访者。"),
+        }
+
+    @app.get(f"{API}/tasks/{{task_id}}/report")
+    def task_report(task_id: str):
+        return ok(build_task_report(task_id))
+
+    @app.post(f"{API}/tasks/{{task_id}}/report")
+    async def task_report_with_config(task_id: str, request: Request):
+        body = await request.json() if await request.body() else {}
+        return ok(build_task_report(task_id, body or {}))
+
     # ------------------------------------------------------------ exports
     @app.post(f"{API}/exports", status_code=201)
     async def create_export(request: Request):
         body = await request.json()
         task_id = body.get("task_id")
         formats = body.get("formats") or ([body["format"]] if body.get("format") else ["csv", "json"])
-        formats = [("xlsx" if f in ("excel",) else "html" if f == "pdf" else f) for f in formats]
+        formats = [("xlsx" if f in ("excel",) else "wjx" if f in ("wjx_xlsx", "wjx-excel") else f) for f in formats]
         if not task_id and body.get("dataset_id"):
+            if any(f in ("wjx", "pdf") for f in formats):
+                raise ApiError(400, "export_format",
+                               "问卷星格式与 PDF 报告需要任务的问卷结构，"
+                               "请从任务/流水线页导出。")
             with db() as s:
                 ds = s.get(dbm.DatasetRow, body["dataset_id"])
                 if ds is None:
@@ -1213,6 +1268,13 @@ def create_app(database_url: str | None = None,
                 dbm.StatisticsReportRow.created_at.desc())).first()
             analysis = report.result if report else None
             task_info = task_dict(task, s)
+            sample_count = s.scalar(select(func.count()).select_from(
+                dbm.SampleRow).where(dbm.SampleRow.task_id == task_id)) or 0
+        # 报告类格式（pdf/html）与 xlsx 统计 sheet 需要完整分析+结论：
+        # 现算一份 full 保证报告齐全，不依赖用户先手动跑分析。
+        if any(f in ("pdf", "html", "xlsx") for f in formats) and sample_count:
+            full = build_task_report(task_id, body)
+            analysis = full["analysis"]
 
         def sample_factory():
             # 流式导出（KI-007）：每种格式各调用一次，按 yield_per 分批
@@ -1232,7 +1294,9 @@ def create_app(database_url: str | None = None,
             # 落盘生成文件、返回导出元数据，下载走下方 FileResponse）。
             paths = await asyncio.to_thread(
                 export_task, task_info, sample_factory, survey, analysis,
-                list(formats), out_dir)
+                list(formats), out_dir,
+                {"include_source_col": bool(
+                    body.get("include_source_col", True))})
         except ImportError:
             paths = _fallback_export(task_info, sample_factory,
                                      list(formats), out_dir)
@@ -1251,8 +1315,15 @@ def create_app(database_url: str | None = None,
                                 "format": row.format, "file_name": p.name,
                                 "download_url": f"{API}/exports/{row.id}/download"})
             s.commit()
+        warnings: list[str] = []
+        if "wjx" in formats:
+            from surveyflow.exporters import wjx_limits
+            warnings = wjx_limits(
+                len(survey.get("questions", [])), sample_count,
+                bool(body.get("include_source_col", True)))["warnings"]
         return ok({"id": created[0]["id"] if created else None,
-                   "exports": created, "source": "synthetic"}, 201)
+                   "exports": created, "source": "synthetic",
+                   "warnings": warnings}, 201)
 
     @app.get(f"{API}/exports")
     def list_exports(page: int = 1, page_size: int = 50, task_id: str = ""):

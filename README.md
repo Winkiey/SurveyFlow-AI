@@ -11,7 +11,8 @@ Open-source (MIT) platform for LLM-based survey simulation, authorized automatio
 - Natural-language rules → structured, editable generation config
 - Batch generation with progress, cancel/resume, per-sample validation
 - Statistics: descriptives, Cronbach's alpha, McDonald's omega, CITC, KMO, Bartlett, correlations, EFA
-- Export: Excel (11 sheets), CSV, JSON, HTML report; job history with config snapshots
+- One-stop pipeline: pick/import survey → model + sample size + requirement → generate on the same page (live progress + tokens) → automatic statistics → report on the same page (metric cards, charts, auto conclusions); one-click report for existing tasks
+- Export: report PDF/HTML, Excel (11 sheets), CSV, JSON, Wenjuanxing "Excel import responses" format; job history with config snapshots
 - CLI + MCP server sharing the same core
 
 ## Architecture
@@ -46,6 +47,11 @@ Import from file/URL/text, review parsed questions (low-confidence items are hig
 
 ## Statistics
 Descriptives, alpha (with CI), omega, CITC, KMO/Bartlett, Pearson/Spearman correlations, EFA. Results are reported as-is; the tool never filters or edits samples to improve indices. See `docs/STATISTICS.md`.
+
+## One-stop pipeline & WJX response import
+The Pipeline page runs everything on one page: pick an existing survey or import by link/text → choose model, sample size and requirement → generate (live progress and token usage) → all statistics run automatically and the report (overview, auto conclusions, reliability/validity/correlation/descriptives/data quality) appears on the same page → download report PDF/HTML or data Excel/CSV. Existing tasks get a one-click report from the pipeline page, History, or Monitor.
+
+The "WJX Excel import responses" export is a file you upload yourself in Wenjuanxing's "Excel import responses": header row is question number + title, one row per response, option text for choices, numeric scores for scales, no metadata columns, and a default "source = synthetic" column keeps the synthetic label. Official limits: free plan ≤20 columns, ≤10000 rows per upload, ≤2MB per file — row/file overflow is split by rows automatically; over 20 columns the page warns the free plan cannot import it (splitting by columns would break response integrity; upgrade the WJX plan or trim questions). This tool never auto-submits to live WJX surveys.
 
 ## CLI & MCP
 ```bash

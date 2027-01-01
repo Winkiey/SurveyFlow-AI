@@ -4,6 +4,7 @@ from surveyflow.statistics.core import (
     alpha_if_item_deleted,
     analyze_dataset,
     bartlett,
+    build_conclusions,
     citc,
     correlation_matrix,
     cronbach_alpha,
@@ -38,4 +39,5 @@ __all__ = [
     "bartlett",
     "efa",
     "analyze_dataset",
+    "build_conclusions",
 ]

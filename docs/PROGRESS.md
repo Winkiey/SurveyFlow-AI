@@ -128,3 +128,10 @@
 - 根因（Token）：provider 一直解析 API usage 并写 llm_usage 表，但 task 接口从不暴露，前端默认 0，所以页面看不到消耗；且用量只在运行结束 finally 写一行，进程被杀会丢。
 - 修复：用量行运行开始先落库、随进度逐批更新；任务列表/详情暴露 usage 汇总（实际 provider/model、prompt/completion/total、调用次数、费用）；Mock 显示 0 标离线不计费，无记录显示「未记录」不编造；监控/历史/工作台同步。代码路径确认无静默 fallback：非 mock provider 一律走 OpenAI-compatible 真调用，失败重试后报错，不假装真模型。
 - 测试：同形状 fixture（元数据列+文本题+6 数值量表 100 行）reliability 出 alpha、元数据不入分析；usage 解析/汇总 mock HTTP 单测；任务用量接口集成测试；pytest 79 passed、vitest 19 passed、前端 build/tsc、ruff 全过。本地单端口种同形状数据集截图 docs/assets/analysis-reliability-fixed.png（α=0.903、k=6、n=100、CITC 表）。
+
+## 2027-01-02：一站式流水线 + 问卷星 Excel 导入答卷格式（老大反馈工作流断开）
+- 流水线页 `/pipeline`（导航首项）：选已有问卷/链接/文本/示例导入 → 选模型+样本量+自然语言要求 → 同页运行（2s 轮询进度+token 实时）→ 完成自动跑全量统计 → 同页报告（概览/自动结论/信度 CITC/效度 KMO·Bartlett·EFA 载荷/相关热力图/描述/数据质量）→ 下载报告 PDF/HTML、数据 Excel/CSV、问卷星格式。已有任务顶部一键生成报告；`/pipeline/:taskId` 直达，历史/监控页入口已改指流水线。
+- 后端报告聚合 `GET|POST /api/v1/tasks/{id}/report`：任务+用量+问卷+全量统计（现算存 kind=full）+自动结论+问卷星限制；无样本明确 400 不出空报告。自动结论为确定性规则（α/KMO/Bartlett 达标判断、低 CITC 点名带题目标题、负 CITC 疑反向题、维度低 α、重复/缺失/直线/小样本），明确不建议删数据凑指标。
+- 真 PDF 报告（reportlab + 内置 STSong-Light 中文字体，新增依赖 reportlab>=4，Docker pip install . 自动带上）；HTML 报告升级同一版式（概览/结论/CITC/效度）。导出 pdf 不再映射 html；报告类导出自动现算完整分析。顺带修 strip_secrets 误剥 token 用量字段（白名单放行计数键，凭证仍剥）。
+- 问卷星「Excel 导入答卷」格式（官方限制 2027-01-02 查问卷星帮助中心 helpid=259 核实：免费版≤20列、单次≤10000行、文件≤2M、须表头）：表头题号.标题、每行一份答卷、选项文本（多选「、」连接）、量表分值、无元数据列、默认附「数据来源=synthetic 合成模拟」列（可关），文件名带 wjx_synthetic_import。行>10000 或文件>2M 自动按行拆多份；列>20 页面明确警告免费版导不进去、按列拆破坏完整性、建议升级（专业版 50 列/标准版 100 列）或减题。不做向问卷星正式问卷自动提交。
+- 测试：新增 unit 8 例（结论/问卷星结构/拆分/限制/PDF+HTML 齐全）+ 集成 1 例（Mock 100 条→报告→五格式导出下载）；pytest 88 passed、vitest 23 passed（新增流水线 4 例）、前端 build/tsc、ruff 全过。本地单端口种 25 题问卷 Mock 100 条实测 α=0.794、报告页与下载区截图 docs/assets/pipeline-report.png、pipeline-downloads.png（26 列警告正确显示）。

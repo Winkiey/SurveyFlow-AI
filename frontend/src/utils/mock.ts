@@ -70,3 +70,33 @@ export function demoAnalysisFor(lang: Lang) {
     factor: { kmo: { applicable: true, overall: 0.812, n: 200, question_ids: ['q1', 'q2', 'q3', 'q4'], interpretation: p('KMO 0.80–0.90，非常适合因子分析。', 'KMO 0.80–0.90, excellent for factor analysis.') }, bartlett: { applicable: true, chi2: 486.2, df: 6, p_value: 0.0001, interpretation: p('p<0.05，适合因子分析。', 'p<0.05, suitable for factor analysis.') }, efa: { applicable: true, n: 200, question_ids: ['q1', 'q2', 'q3', 'q4'], eigenvalues: [3.42, 1.18, 0.72, 0.41], factor_names: ['F1', 'F2'], loadings: { q1: [0.82, 0.1], q2: [0.74, -0.2], q3: [0.68, 0.3], q4: [0.79, 0.05] } } },
   };
 }
+
+export function demoReportFor(lang: Lang) {
+  const p = (zh: string, en: string) => pick(lang, zh, en);
+  const a: any = demoAnalysisFor(lang);
+  // 与后端 /tasks/{id}/report 同形状，演示模式走同一套报告渲染。
+  const analysis = {
+    descriptive: a.descriptive.descriptive,
+    reliability: a.reliability,
+    correlation: { ...a.correlation.correlation, method: 'pearson' },
+    kmo: a.factor.kmo, bartlett: a.factor.bartlett, efa: a.factor.efa,
+    data_quality: { n: 30, duplicate_answer_rows: 1, straightline_count: 0,
+      missing_rate_overall: 0.01, source_counts: { synthetic_demo: 30 } },
+    n: 30,
+  };
+  const conclusions = [
+    { code: 'alpha_good', level: 'ok', params: { alpha: 0.823 },
+      text: p("Cronbach's α=0.823（≥0.80），量表内部一致性良好。", "Cronbach's α=0.823 (≥0.80), good internal consistency.") },
+    { code: 'synthetic_notice', level: 'info', params: {},
+      text: p('本报告全部样本为 LLM 合成模拟数据，不得冒充真实受访者。', 'All samples are LLM-simulated synthetic data; never present them as real respondents.') },
+  ];
+  return { demo: true,
+    task: { id: 'demo-task-2', name: p('满意度小样本预览（演示）', 'Satisfaction preview (demo)'),
+      usage: { recorded: true, provider: 'mock', model: 'mock-chat', prompt_tokens: 0,
+        completion_tokens: 0, total_tokens: 0, requests: 30, offline: true } },
+    survey: demoSurveyFor(lang), sample_count: 30,
+    analysis: { ...analysis, conclusions }, conclusions,
+    wjx_limits: { columns: 6, rows: 30, free_max_cols: 20, max_rows_per_file: 10000,
+      cols_over_free_limit: false, rows_over_limit: false, split_files: 1, warnings: [] },
+    source: 'synthetic' };
+}
