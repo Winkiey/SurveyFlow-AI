@@ -115,3 +115,8 @@
 - 根因：import-url 抓取/解析/保存任一异常未捕获（httpx 连接错误等）直接裸 500；且 WJX 页面结构解析有重复题（fieldset 包裹容器）、“其他”文本框污染题型、div.label 选项文本丢失、页面 chrome 输入成假题。
 - 修复：抓取带浏览器 UA/Accept-Language；失败全转结构化 ApiError（502 fetch_failed 带原因、422 parse_failed、500 save_failed）；parse_html 只取最内层容器、按题号去重保留选项全者、忽略 OtherText 陪衬框与无名 chrome 输入、div.label 选项文本、带锚点的 1-5/1-7 数字选项识别为 likert。
 - 实测：真实问卷链接本地抓取 200，解析 25 题（single_choice 17、likert 6、multiple_choice 2），选项文本完整；新增脱敏结构 fixture 回归测试 4 例（解析去重/题型、成功带 UA、抓取失败 502、无题目 422）。仅解析公开页面，不提交。
+
+## 2027-01-02：向导「选择已有问卷」入口
+- 新建任务向导第一步新增「选择已有问卷」页签并默认优先展示：listSurveys 列出标题/题数/来源/创建时间，点选经 getSurvey 加载完整问卷进入结构确认；空列表提示先导入，加载/错误态齐全；演示模式走 demo 数据。
+- normalizeSurvey 补保留列表接口的 question_count 与 source（原先丢失，问卷管理页题数亦受益）；中英 i18n 新增 6 key。
+- 测试：vitest 17 passed（新增 Wizard.test.tsx 2 例：选已有问卷进确认步、空列表提示），前端 build/tsc 通过，pytest 71 passed。本地单端口实测截图 docs/assets/wizard-existing-survey.png（25 题问卷可选、点选进结构确认）。

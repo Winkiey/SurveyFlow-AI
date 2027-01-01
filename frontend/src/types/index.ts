@@ -5,7 +5,7 @@ export const QUESTION_TYPE_LABELS: Record<string,{zh:string;en:string}> = {
 export interface SurveyOption { id: string; text: string; value?: string|number }
 export interface Question { id: string; type: QuestionType|string; title: string; required?: boolean; options?: SurveyOption[]; scale_min?: number; scale_max?: number; dimension_ids?: string[]; reverse_scored?: boolean; parse_status?: string }
 export interface Dimension { id: string; name: string; question_ids: string[] }
-export interface Survey { id: string; title: string; description?: string; questions: Question[]; dimensions?: Dimension[]; created_at?: string; updated_at?: string; version?: number; source_type?: string }
+export interface Survey { id: string; title: string; description?: string; questions: Question[]; dimensions?: Dimension[]; created_at?: string; updated_at?: string; version?: number; source_type?: string; question_count?: number }
 export type TaskStatus = 'DRAFT'|'PENDING'|'PARSING'|'VALIDATING'|'READY'|'RUNNING'|'PAUSED'|'ANALYZING'|'EXPORTING'|'COMPLETED'|'FAILED'|'CANCELLED';
 export interface Task { id: string; name: string; status: TaskStatus|string; sample_count: number; completed_count: number; failed_count: number; progress: number; cost_usd?: number; total_tokens?: number; created_at?: string; config?: Record<string,unknown>; survey_id?: string; model_id?: string; started_at?: string; eta_seconds?: number; call_count?: number }
 export interface ModelConfig { id: string; name: string; provider: string; base_url?: string; model: string; api_key_masked?: string; is_default?: boolean; temperature?: number; max_tokens?: number; capabilities?: string[]; status?: string }

@@ -1,18 +1,19 @@
 import { useMemo, useState } from 'react'; import { useNavigate } from 'react-router-dom'; import { useQuery } from '@tanstack/react-query';
-import { Upload, Link2, FileJson, FileText, Sparkles, ChevronLeft, ChevronRight, Play, Save, Eye, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { api } from '../api/client'; import { Button, Card, PageTitle, SyntheticBanner, Badge, Input, Label, Select, Textarea, Tabs, Progress } from '../components/ui';
-import { QUESTION_TYPE_LABELS, type Survey } from '../types'; import { demoSurveyFor } from '../utils/mock'; import { useAppStore } from '../stores/appStore'; import { fmtMoney, fmtNum } from '../utils/format';
+import { Upload, Link2, FolderOpen, FileJson, FileText, Sparkles, ChevronLeft, ChevronRight, Play, Save, Eye, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { api } from '../api/client'; import { Button, Card, PageTitle, SyntheticBanner, Badge, Input, Label, Select, Textarea, Tabs, Progress, Loading } from '../components/ui';
+import { QUESTION_TYPE_LABELS, type Survey } from '../types'; import { demoSurveyFor } from '../utils/mock'; import { useAppStore } from '../stores/appStore'; import { fmtMoney, fmtNum, fmtDate } from '../utils/format';
 import { useT, useLang, type I18nKey } from '../utils/i18n';
 const STEP_KEYS: I18nKey[] = ['stepImport','stepConfirm','stepModel','stepSamples','stepStats','stepRun'];
 export default function Wizard(){
   const nav=useNavigate(); const demo=useAppStore(s=>s.demoMode); const t=useT(); const lang=useLang();
-  const [step,setStep]=useState(0); const [tab,setTab]=useState('url'); const [url,setUrl]=useState(''); const [content,setContent]=useState(''); const [title,setTitle]=useState('');
+  const [step,setStep]=useState(0); const [tab,setTab]=useState('existing'); const [url,setUrl]=useState(''); const [content,setContent]=useState(''); const [title,setTitle]=useState('');
   const [survey,setSurvey]=useState<Survey|null>(null); const [msg,setMsg]=useState(''); const [busy,setBusy]=useState(false);
   const [modelId,setModelId]=useState(''); const [objectiveModel,setObjectiveModel]=useState(''); const [subjectiveModel,setSubjectiveModel]=useState('');
   const [cfg,setCfg]=useState<any>({sample_count:100,requirement:'',per_question:'',min_words:20,max_words:200,language:useAppStore.getState().lang==='en'?'en':'zh-CN',batch_size:10,concurrency:4,seed:42,max_cost_usd:5,temperature:0.7});
   const [stats,setStats]=useState<any>({reliability:true,kmo:true,bartlett:true,efa:true,descriptive:true,correlation:true,missing:'listwise',export_format:'xlsx'});
   const [estimate,setEstimate]=useState<any>(null);
   const models=useQuery({queryKey:['models',demo,lang],queryFn:api.listModels,retry:false});
+  const existing=useQuery({queryKey:['surveys',demo,lang],queryFn:api.listSurveys,retry:false,enabled:step===0});
   const typeStats=useMemo(()=>{const m:Record<string,number>={};survey?.questions.forEach(q=>m[q.type]=(m[q.type]||0)+1);return m;},[survey]);
   const anomalies=useMemo(()=>survey?survey.questions.filter(q=>(['single_choice','multiple_choice','dropdown'].includes(q.type)&&!(q.options?.length))||q.parse_status==='error'||!q.title):[],[survey]);
   async function doParse(kind:string){
@@ -26,6 +27,12 @@ export default function Wizard(){
       else s=await api.parseSurvey({source_type:'text',content,title:title||undefined});
       setSurvey(s); setStep(1);
     }catch(e:any){ setMsg(t('parseFailed',{message:e.message})); }
+    finally{setBusy(false);}
+  }
+  async function pickExisting(id:string){
+    setBusy(true);setMsg('');
+    try{ const s=await api.getSurvey(id); setSurvey(s); setStep(1); }
+    catch(e:any){ setMsg(t('existingSurveyLoadFailed',{message:e.message})); }
     finally{setBusy(false);}
   }
   async function onFile(e:React.ChangeEvent<HTMLInputElement>){
@@ -53,8 +60,16 @@ export default function Wizard(){
   {msg&&<Card className="my-4 text-sm whitespace-pre-wrap break-words">{msg}</Card>}
   <Card className="mt-4">
   {step===0&&(<div><h2 className="font-bold mb-3">{t('stepImport')}</h2>
-    <Tabs active={tab} onChange={setTab} tabs={[{id:'url',label:t('tabUrlImport')},{id:'upload',label:t('tabUpload')},{id:'json',label:t('tabPasteJson')},{id:'text',label:t('tabPasteText')},{id:'demo',label:t('tabExample')}]}/>
+    <Tabs active={tab} onChange={setTab} tabs={[{id:'existing',label:t('tabExisting')},{id:'url',label:t('tabUrlImport')},{id:'upload',label:t('tabUpload')},{id:'json',label:t('tabPasteJson')},{id:'text',label:t('tabPasteText')},{id:'demo',label:t('tabExample')}]}/>
     <div className="space-y-3"><div><Label>{t('surveyTitleOptional')}</Label><Input value={title} onChange={e=>setTitle(e.target.value)}/></div>
+    {tab==='existing'&&<><p className="text-sm">{t('existingSurveyHint')}</p>
+      {existing.isLoading?<Loading/>:existing.isError?<p className="text-sm" style={{color:'var(--color-error)'}}>{t('existingSurveyLoadFailed',{message:(existing.error as Error).message})} <Button variant="outline" onClick={()=>existing.refetch()}>{t('retry')}</Button></p>
+      :(existing.data??[]).length===0?<p className="text-sm" style={{color:'var(--color-secondary)'}}>{t('existingSurveyEmpty')}</p>
+      :<div className="space-y-2">{(existing.data??[]).map(sv=>(<div key={sv.id} className="flex flex-wrap items-center gap-3 border rounded-lg p-3" style={{borderColor:'var(--color-border)'}}>
+        <FolderOpen size={18}/><div className="flex-1 min-w-[200px]"><div className="font-medium">{sv.title}</div>
+        <div className="flex gap-2 flex-wrap mt-1"><Badge>{t('questionCount',{count:sv.question_count??sv.questions.length})}</Badge>{sv.source_type&&<Badge>{sv.source_type}</Badge>}<span className="text-xs" style={{color:'var(--color-secondary)'}}>{t('surveyCreatedAt',{date:fmtDate(sv.created_at)})}</span></div></div>
+        <Button disabled={busy} onClick={()=>pickExisting(sv.id)}>{t('selectThisSurvey')}</Button></div>))}</div>}
+    </>}
     {tab==='url'&&<><div><Label>{t('surveyLinkLabel')}</Label><Input value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://..."/></div><Button disabled={!url||busy} onClick={()=>doParse('url')}><Link2 size={16}/>{busy?t('parsing'):t('parseLink')}</Button></>}
     {tab==='upload'&&<><Label>{t('uploadFileLabel')}</Label><Input type="file" accept=".html,.htm,.json,.xlsx,.xls,.csv,.txt" onChange={onFile}/><p className="text-xs" style={{color:'var(--color-secondary)'}}>{t('uploadHint')}</p>{content&&<Button disabled={busy} onClick={()=>doParse(content.trim().startsWith('{')?'json':'html')}><Upload size={16}/>{t('parseUploaded')}</Button>}</>}
     {tab==='json'&&<><Textarea rows={10} value={content} onChange={e=>setContent(e.target.value)} placeholder='{"title":"...","questions":[...]}'/><Button disabled={!content||busy} onClick={()=>doParse('json')}><FileJson size={16}/>{t('parseJson')}</Button></>}
