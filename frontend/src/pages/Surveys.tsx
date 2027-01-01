@@ -8,7 +8,7 @@ export default function Surveys(){
   const q=useQuery({queryKey:['surveys',demo,lang],queryFn:api.listSurveys,retry:false});
   const [kw,setKw]=useState(''); const [editing,setEditing]=useState<Survey|null>(null); const [msg,setMsg]=useState('');
   const list=(q.data??[]).filter(s=>s.title.includes(kw));
-  return(<div><SyntheticBanner/><PageTitle title={t('surveys')} desc={t('surveysDesc')} actions={<Link to="/tasks/new"><Button><Plus size={16}/>{t('importSurvey')}</Button></Link>}/>
+  return(<div><SyntheticBanner/><PageTitle title={t('surveys')} desc={t('surveysDesc')} actions={<Link to="/pipeline"><Button><Plus size={16}/>{t('importSurvey')}</Button></Link>}/>
   <div className="flex items-center gap-2 mb-4 max-w-md"><Search size={16}/><Input placeholder={t('searchSurveyPlaceholder')} value={kw} onChange={e=>setKw(e.target.value)} aria-label={t('searchSurvey')}/></div>
   {msg&&<Card className="mb-4 text-sm">{msg}</Card>}
   {q.isError?<ErrorState error={q.error} onRetry={()=>q.refetch()}/>:q.isLoading?<Loading/>:list.length===0?<Empty/>:(

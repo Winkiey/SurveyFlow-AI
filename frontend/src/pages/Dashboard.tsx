@@ -9,7 +9,7 @@ export default function Dashboard(){
   const models=useQuery({queryKey:['models',demo,lang],queryFn:api.listModels,retry:false});
   const list=tasks.data??[]; const active=list.filter(x=>['RUNNING','PENDING','PARSING','VALIDATING','ANALYZING','EXPORTING'].includes(x.status)).length;
   const samples=list.reduce((a,x)=>a+(x.completed_count||0),0); const recorded=list.filter(x=>x.total_tokens!=null); const tokens=recorded.reduce((a,x)=>a+(x.total_tokens||0),0); const cost=list.reduce((a,x)=>a+(x.cost_usd||0),0);
-  return(<div><SyntheticBanner/><PageTitle title={t('dashboard')} desc={t('dashboardDesc')} actions={<Button onClick={()=>nav('/tasks/new')}><PlusCircle size={16}/>{t('newTask')}</Button>}/>
+  return(<div><SyntheticBanner/><PageTitle title={t('dashboard')} desc={t('dashboardDesc')} actions={<Button onClick={()=>nav('/pipeline')}><PlusCircle size={16}/>{t('newTask')}</Button>}/>
   {tasks.isError&&<ErrorState error={tasks.error} onRetry={()=>tasks.refetch()}/>}
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
     {[{icon:ListTodo,label:t('statActiveTasks'),value:`${active} / ${list.length}`},{icon:Layers,label:t('statSamples'),value:fmtNum(samples)},{icon:Coins,label:t('statTokenCost'),value:recorded.length?`${fmtNum(tokens)} · ${fmtMoney(cost)}`:t('usageNotRecorded')},{icon:Cpu,label:t('statModels'),value:models.isLoading?t('checking'):models.isError?t('notConnected'):t('modelCount',{count:models.data?.length??0})}].map(({icon:Icon,label,value})=>(<Card key={label}><div className="flex items-center gap-2 text-sm" style={{color:'var(--color-secondary)'}}><Icon size={16}/>{label}</div><div className="text-xl font-bold mt-2">{value}</div></Card>))}
@@ -25,7 +25,7 @@ export default function Dashboard(){
         <Button variant="outline" onClick={()=>nav('/monitor')}><Activity size={16}/>{t('monitor')}</Button>
         <Button variant="outline" onClick={()=>nav('/analysis')}><BarChart3 size={16}/>{t('analysis')}</Button></div></Card>
       <Card><h2 className="font-bold mb-2">{t('gettingStarted')}</h2><ol className="list-decimal ml-5 text-sm space-y-2"><li>{t('guide1')}</li><li>{t('guide2')}</li><li>{t('guide3')}</li><li>{t('guide4')}</li></ol>
-      <Button className="mt-3" onClick={()=>nav('/tasks/new')}>{t('runExampleSurvey')}</Button></Card>
+      <Button className="mt-3" onClick={()=>nav('/pipeline')}>{t('runExampleSurvey')}</Button></Card>
     </div>
   </div></div>);
 }

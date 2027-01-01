@@ -83,13 +83,15 @@ describe('language switching + persistence', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    // zh-CN is the default
-    expect(screen.getByText('工作台')).toBeTruthy();
+    // zh-CN is the default; core nav is the slimmed 5 entries, legacy pages folded
+    expect(screen.getAllByText('一站式流水线').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('我的问卷').length).toBeGreaterThan(0);
+    expect(screen.queryByText('工作台')).toBeNull();
     fireEvent.click(screen.getByLabelText('切换语言'));
     expect(useAppStore.getState().lang).toBe('en');
-    expect(screen.getByText('Dashboard')).toBeTruthy();
-    expect(screen.getAllByText('New Task').length).toBeGreaterThan(0);
-    expect(screen.queryByText('工作台')).toBeNull();
+    expect(screen.getAllByText('One-stop Pipeline').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('My surveys').length).toBeGreaterThan(0);
+    expect(screen.queryByText('一站式流水线')).toBeNull();
     // persisted to localStorage: language preference only, never any API key
     const raw = localStorage.getItem('surveyflow-prefs') ?? '';
     const saved = JSON.parse(raw);
@@ -100,6 +102,6 @@ describe('language switching + persistence', () => {
     // switch back
     fireEvent.click(screen.getByLabelText('Switch language'));
     expect(useAppStore.getState().lang).toBe('zh');
-    expect(screen.getByText('工作台')).toBeTruthy();
+    expect(screen.getAllByText('一站式流水线').length).toBeGreaterThan(0);
   });
 });

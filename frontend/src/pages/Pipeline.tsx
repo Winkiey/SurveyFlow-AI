@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileBarChart, FolderOpen, Link2, Play, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
-import { Badge, Button, Card, Input, Label, Loading, PageTitle, Progress, Select, SyntheticBanner, Tabs, Textarea } from '../components/ui';
+import { Alert, Badge, Button, Card, Hint, Input, Label, Loading, PageTitle, Progress, SectionTitle, Select, Steps, SyntheticBanner, Tabs, Textarea } from '../components/ui';
 import ReportView from '../components/ReportView';
 import type { Survey } from '../types';
 import { demoSurveyFor } from '../utils/mock';
@@ -27,6 +27,8 @@ export default function Pipeline() {
   const [modelId, setModelId] = useState('');
   const [sampleCount, setSampleCount] = useState(100);
   const [requirement, setRequirement] = useState('');
+  const [seed, setSeed] = useState(42); const [batchSize, setBatchSize] = useState(10);
+  const [concurrency, setConcurrency] = useState(4); const [budget, setBudget] = useState(5);
   const [taskId, setTaskId] = useState(routeTaskId || '');
   const [report, setReport] = useState<any>(null);
   const [phase, setPhase] = useState<'idle' | 'running' | 'analyzing' | 'done' | 'failed'>('idle');
@@ -66,6 +68,12 @@ export default function Pipeline() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeTaskId]);
 
+  // 报告出来后自动滚到报告区，不让用户自己往下找
+  useEffect(() => {
+    const el = report ? document.getElementById('pipeline-report') : null;
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [report]);
+
   // 运行完成 → 同页自动统计出报告
   useEffect(() => {
     const s = task.data?.status;
@@ -104,12 +112,12 @@ export default function Pipeline() {
       }
       const config = {
         name: survey.title + t('simulationTaskSuffix'),
-        sample_count: sampleCount, batch_size: 10, concurrency: 4,
-        random_seed: 42, language: lang === 'en' ? 'en' : 'zh-CN',
+        sample_count: sampleCount, batch_size: batchSize, concurrency,
+        random_seed: seed, language: lang === 'en' ? 'en' : 'zh-CN',
         subjective_max_length: 200, natural_language: requirement,
         model_profile_id: modelId || undefined,
         statistics: { descriptive: true, cronbach_alpha: true, omega: true, citc: true, kmo: true, bartlett: true, efa: true, correlation: true },
-        budget: { enabled: true, max_cost_usd: 5 },
+        budget: { enabled: true, max_cost_usd: budget },
         output_formats: ['xlsx', 'csv', 'json'],
       };
       const created = await api.createTask({ name: config.name, survey_id: sid, config });
@@ -122,25 +130,22 @@ export default function Pipeline() {
   }
 
   const step = report ? 4 : phase === 'running' || phase === 'analyzing' ? 3 : survey ? 2 : 1;
+  const selectedModel = (models.data ?? []).find((m: any) => m.id === modelId);
+  const modelHint = !selectedModel ? t('pipeModelHintDefault')
+    : (selectedModel.provider === 'mock' || selectedModel.id === 'mock-default') ? t('pipeModelHintMock')
+    : t('pipeModelHintReal');
   const taskData = task.data;
 
   return (
     <div>
       <SyntheticBanner />
       <PageTitle title={t('pipeline')} desc={t('pipelineDesc')} />
-      <div className="flex flex-wrap gap-2 mb-4">
-        {[t('pipeStep1'), t('pipeStep2'), t('pipeStep3'), t('pipeStep4')].map((label, i) => (
-          <span key={label} className="btn" style={step === i + 1
-            ? { background: 'var(--color-primary)', color: '#fff' }
-            : step > i + 1
-              ? { background: 'color-mix(in srgb, var(--color-success) 15%, transparent)' }
-              : { background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>{label}</span>
-        ))}
-      </div>
-      {msg && <Card className="mb-4 text-sm whitespace-pre-wrap break-words">{msg}</Card>}
+      <Card className="mb-4" ><Steps labels={[t('pipeStep1'), t('pipeStep2'), t('pipeStep3'), t('pipeStep4')]} current={step} /></Card>
+      {msg && <Alert tone="error" className="mb-4"><span className="whitespace-pre-wrap break-words">{msg}</span></Alert>}
 
-      <Card className="mb-4">
-        <h3 className="font-bold mb-3">{t('pipeExistingTask')}</h3>
+      <details className="advanced mb-4">
+        <summary>{t('pipeExistingTask')}</summary>
+        <p className="hint" style={{ margin: '6px 0 10px' }}>{t('pipeExistingHint')}</p>
         {completedTasks.length === 0
           ? <p className="text-sm" style={{ color: 'var(--color-secondary)' }}>{t('pipeNoTask')}</p>
           : (
@@ -159,10 +164,11 @@ export default function Pipeline() {
               }}><FileBarChart size={16} />{t('pipeGenerateReport')}</Button>
             </div>
           )}
-      </Card>
+      </details>
 
+      <h2 className="text-lg font-bold mb-3">{t('pipeNewRunTitle')}</h2>
       <Card className="mb-4">
-        <h3 className="font-bold mb-3">{t('pipeStep1')}</h3>
+        <SectionTitle>{t('pipeStep1')}</SectionTitle>
         {survey ? (
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-sm font-medium">{t('pipeSelectedSurvey', { title: survey.title, count: survey.questions.length })}</p>
@@ -212,8 +218,8 @@ export default function Pipeline() {
         )}
       </Card>
 
-      <Card className="mb-4">
-        <h3 className="font-bold mb-3">{t('pipeStep2')}</h3>
+      <Card className="mb-4" >
+        <SectionTitle>{t('pipeStep2')}</SectionTitle>
         <div className="grid md:grid-cols-2 gap-3">
           <div>
             <Label>{t('pipeModel')}</Label>
@@ -221,24 +227,41 @@ export default function Pipeline() {
               <option value="">{t('useDefaultModel')}</option>
               {(models.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.provider}/{m.model})</option>)}
             </Select>
+            <Hint>{modelHint}</Hint>
           </div>
           <div>
             <Label>{t('pipeSampleCount')}</Label>
             <Input type="number" min={1} value={sampleCount} onChange={(e) => setSampleCount(Number(e.target.value))} />
+            <Hint>{t('pipeSampleHint')}</Hint>
           </div>
         </div>
         <div className="mt-3">
           <Label>{t('pipeRequirement')}</Label>
           <Textarea rows={2} value={requirement} placeholder={t('pipeRequirementPlaceholder')} onChange={(e) => setRequirement(e.target.value)} />
+          <Hint>{t('pipeRequirementHint')}</Hint>
         </div>
-        <Button className="mt-4" disabled={busy || !survey || phase === 'running' || phase === 'analyzing'} onClick={startPipeline}>
-          <Play size={16} />{t('pipeStart')}
+        <details className="advanced mt-4">
+          <summary>{t('pipeAdvanced')}</summary>
+          <div className="grid md:grid-cols-2 gap-3 mt-3">
+            <div><Label>{t('pipeSeed')}</Label>
+              <Input type="number" value={seed} onChange={(e) => setSeed(Number(e.target.value))} /><Hint>{t('pipeSeedHint')}</Hint></div>
+            <div><Label>{t('concurrency')}</Label>
+              <Input type="number" min={1} max={32} value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} /><Hint>{t('pipeConcurrencyHint')}</Hint></div>
+            <div><Label>{t('pipeBatchSize')}</Label>
+              <Input type="number" min={1} value={batchSize} onChange={(e) => setBatchSize(Number(e.target.value))} /></div>
+            <div><Label>{t('pipeBudget')}</Label>
+              <Input type="number" min={0} step="0.5" value={budget} onChange={(e) => setBudget(Number(e.target.value))} /><Hint>{t('pipeBudgetHint')}</Hint></div>
+          </div>
+        </details>
+        <Button className="mt-5 btn-lg w-full sm:w-auto" disabled={busy || !survey || phase === 'running' || phase === 'analyzing'} onClick={startPipeline}>
+          <Play size={17} />{t('pipeStart')}
         </Button>
+        {!survey && <Hint>{t('importSurveyFirst')}</Hint>}
       </Card>
 
       {(phase === 'running' || phase === 'analyzing') && (
         <Card className="mb-4">
-          <h3 className="font-bold mb-3">{t('pipeStep3')}</h3>
+          <SectionTitle>{t('pipeStep3')}</SectionTitle>
           {phase === 'analyzing' ? <Loading /> : (
             <>
               <Progress value={taskData?.progress ?? 0} />
@@ -261,10 +284,10 @@ export default function Pipeline() {
       )}
 
       {report && (
-        <>
+        <div id="pipeline-report" style={{ scrollMarginTop: 76 }}>
           <h2 className="text-xl font-bold mb-3">{t('pipeStep4')} · {t('pipeReportTitle')}</h2>
           <ReportView report={report} />
-        </>
+        </div>
       )}
     </div>
   );

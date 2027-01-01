@@ -36,13 +36,14 @@ export default function App(){
   useEffect(()=>{document.documentElement.classList.toggle('dark',theme==='dark');},[theme]);
   useEffect(()=>{document.documentElement.lang=lang==='en'?'en':'zh-CN';document.title=translate(lang,'docTitle');},[lang]);
   return(<Router><AccessGate/><Suspense fallback={<Loading/>}><Routes><Route element={<AppLayout/>}>
-    <Route index element={<Dashboard/>}/>
+    <Route index element={<Navigate to="/pipeline" replace/>}/>
+    <Route path="dashboard" element={<Dashboard/>}/>
     <Route path="tasks/new" element={<Wizard/>}/>
     <Route path="pipeline" element={<Pipeline/>}/><Route path="pipeline/:taskId" element={<Pipeline/>}/>
     <Route path="monitor" element={<Monitor/>}/><Route path="monitor/:id" element={<Monitor/>}/>
     <Route path="models" element={<Models/>}/><Route path="surveys" element={<Surveys/>}/>
     <Route path="data" element={<DataPage/>}/><Route path="analysis" element={<Analysis/>}/>
     <Route path="history" element={<History/>}/><Route path="settings" element={<SettingsPage/>}/>
-    <Route path="*" element={<Navigate to="/" replace/>}/>
+    <Route path="*" element={<Navigate to="/pipeline" replace/>}/>
   </Route></Routes></Suspense></Router>);
 }

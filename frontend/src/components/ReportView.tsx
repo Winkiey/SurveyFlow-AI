@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, Info, XCircle } from 'lucide-react';
 import { api } from '../api/client';
-import { Button, Card } from './ui';
+import { Alert, Button, Card, Hint, SectionTitle } from './ui';
 import Chart from './Chart';
 import { useT } from '../utils/i18n';
 import { fmtNum } from '../utils/format';
@@ -10,10 +10,10 @@ const fmt = (v: any, d = 3) => (v == null || Number.isNaN(Number(v)) ? '—' : N
 
 function Metric({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-lg p-3" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-      <div className="text-xs" style={{ color: 'var(--color-secondary)' }}>{label}</div>
-      <div className="text-2xl font-bold mt-1">{value}</div>
-      {sub && <div className="text-xs mt-1" style={{ color: 'var(--color-secondary)' }}>{sub}</div>}
+    <div className="metric">
+      <div className="m-label">{label}</div>
+      <div className="m-value" style={value.length > 14 ? { fontSize: 16, lineHeight: 1.4 } : undefined}>{value}</div>
+      {sub && <div className="m-sub">{sub}</div>}
     </div>
   );
 }
@@ -64,8 +64,21 @@ export default function ReportView({ report }: { report: any }) {
 
   return (
     <div className="space-y-4">
+      {conclusions.length > 0 && (
+        <Card>
+          <SectionTitle>{t('pipeConclusions')}</SectionTitle>
+          <ul className="space-y-2 text-sm">
+            {conclusions.map((c: any, i: number) => (
+              <li key={i} className="flex gap-2 items-start rounded-lg px-3 py-2" style={{ background: 'var(--color-surface-muted)' }}>
+                <span className="mt-0.5 shrink-0">{LEVEL_ICON[c.level] ?? LEVEL_ICON.info}</span>
+                <span>{c.text}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card>
-        <h3 className="font-bold mb-3">{t('pipeOverview')}</h3>
+        <SectionTitle>{t('pipeOverview')}</SectionTitle>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <Metric label={t('pipeSurveyName')} value={survey.title || '—'} sub={t('pipeQuestionCount') + ' ' + (survey.questions?.length ?? '—')} />
           <Metric label={t('pipeSampleTotal')} value={fmtNum(report.sample_count ?? quality.n)} />
@@ -79,28 +92,15 @@ export default function ReportView({ report }: { report: any }) {
         </div>
       </Card>
 
-      {conclusions.length > 0 && (
-        <Card>
-          <h3 className="font-bold mb-2">{t('pipeConclusions')}</h3>
-          <ul className="space-y-2 text-sm">
-            {conclusions.map((c: any, i: number) => (
-              <li key={i} className="flex gap-2 items-start">
-                <span className="mt-0.5 shrink-0">{LEVEL_ICON[c.level] ?? LEVEL_ICON.info}</span>
-                <span>{c.text}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
 
       <Card>
-        <h3 className="font-bold mb-3">{t('tabReliability')}</h3>
+        <SectionTitle>{t('tabReliability')}</SectionTitle>
         {rel.applicable === false || rel.alpha == null ? (
           <p className="text-sm" style={{ color: 'var(--color-error)' }}>{rel.error || t('notApplicable')}</p>
         ) : (
           <>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <Metric label={t('metricAlpha')} value={fmt(rel.alpha)} />
+              <Metric label={t('metricAlpha')} value={fmt(rel.alpha)} sub={t('metricAlphaHint')} />
               <Metric label={t('metricStdAlpha')} value={fmt(rel.standardized_alpha)} />
               <Metric label={t('metricOmega')} value={fmt(rel.mcdonalds_omega)} />
               <Metric label={t('metricNK')} value={`${rel.n ?? '—'} / ${rel.k ?? '—'}`} />
@@ -130,9 +130,9 @@ export default function ReportView({ report }: { report: any }) {
       </Card>
 
       <Card>
-        <h3 className="font-bold mb-3">{t('pipeValidity')}</h3>
+        <SectionTitle>{t('pipeValidity')}</SectionTitle>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          <Metric label={t('metricKmo')} value={fmt(kmo.overall)} sub={kmo.interpretation} />
+          <Metric label={t('metricKmo')} value={fmt(kmo.overall)} sub={kmo.interpretation || t('metricKmoHint')} />
           <Metric label={t('metricBartlett')} value={bart.chi2 == null ? '—' : `χ²=${fmt(bart.chi2, 1)}`}
             sub={bart.chi2 == null ? bart.error : `df=${bart.df ?? '—'}, p=${bart.p_value == null ? '—' : bart.p_value < 0.001 ? '<0.001' : fmt(bart.p_value)}`} />
           <Metric label={t('metricItemsUsed')} value={String((kmo.question_ids ?? efa.question_ids ?? []).length)}
@@ -140,7 +140,7 @@ export default function ReportView({ report }: { report: any }) {
         </div>
         {efa.eigenvalues?.length > 0 && (
           <div className="mt-3">
-            <Chart title={t('chartScree')} option={{ tooltip: {}, xAxis: { type: 'category', data: efa.eigenvalues.map((_: any, i: number) => t('factorLabel', { index: i + 1 })) }, yAxis: { type: 'value' }, series: [{ type: 'line', data: efa.eigenvalues, itemStyle: { color: '#2563EB' } }] }} />
+            <Chart height={320} title={t('chartScree')} option={{ tooltip: {}, xAxis: { type: 'category', data: efa.eigenvalues.map((_: any, i: number) => t('factorLabel', { index: i + 1 })) }, yAxis: { type: 'value' }, series: [{ type: 'line', data: efa.eigenvalues, itemStyle: { color: '#2563EB' } }] }} />
             <p className="text-sm">{t('pipeEigenvalues')}：{efa.eigenvalues.map((v: number) => fmt(v, 2)).join(', ')}</p>
           </div>
         )}
@@ -157,12 +157,12 @@ export default function ReportView({ report }: { report: any }) {
 
       {corr.question_ids?.length > 0 && corr.matrix && (
         <Card>
-          <Chart title={t('chartCorrelationHeatmap')} height={360} option={{ tooltip: { position: 'top' }, xAxis: { type: 'category', data: corr.question_ids }, yAxis: { type: 'category', data: corr.question_ids }, visualMap: { min: -1, max: 1, calculable: true, orient: 'horizontal', left: 'center' }, series: [{ type: 'heatmap', data: corr.matrix.flatMap((row: number[], i: number) => row.map((v, j) => [j, i, v == null ? null : Number(v.toFixed(2))])), label: { show: true } }] }} />
+          <Chart title={t('chartCorrelationHeatmap')} height={320} option={{ tooltip: { position: 'top' }, xAxis: { type: 'category', data: corr.question_ids }, yAxis: { type: 'category', data: corr.question_ids }, visualMap: { min: -1, max: 1, calculable: true, orient: 'horizontal', left: 'center' }, series: [{ type: 'heatmap', data: corr.matrix.flatMap((row: number[], i: number) => row.map((v, j) => [j, i, v == null ? null : Number(v.toFixed(2))])), label: { show: true } }] }} />
         </Card>
       )}
 
       <Card>
-        <h3 className="font-bold mb-2">{t('descriptiveTable')}</h3>
+        <SectionTitle>{t('descriptiveTable')}</SectionTitle>
         <div className="overflow-auto max-h-96">
           <table className="tbl"><thead><tr><th>{t('colItem')}</th><th>{t('colValid')}</th><th>{t('colMean')}</th><th>{t('colStd')}</th><th>{t('colMinMax')}</th><th>{t('colMode')}</th></tr></thead>
             <tbody>{descRows.map(([q, d]: any) => (
@@ -171,12 +171,12 @@ export default function ReportView({ report }: { report: any }) {
             ))}</tbody></table>
         </div>
         {descRows.some(([, d]: any) => d.mean != null) && (
-          <Chart title={t('chartItemMeans')} option={{ tooltip: {}, xAxis: { type: 'category', data: descRows.filter(([, d]: any) => d.mean != null).map(([q]: any) => q) }, yAxis: { type: 'value' }, series: [{ type: 'bar', data: descRows.filter(([, d]: any) => d.mean != null).map(([, d]: any) => d.mean), itemStyle: { color: '#16A34A' } }] }} />
+          <Chart height={320} title={t('chartItemMeans')} option={{ tooltip: {}, xAxis: { type: 'category', data: descRows.filter(([, d]: any) => d.mean != null).map(([q]: any) => q) }, yAxis: { type: 'value' }, series: [{ type: 'bar', data: descRows.filter(([, d]: any) => d.mean != null).map(([, d]: any) => d.mean), itemStyle: { color: '#16A34A' } }] }} />
         )}
       </Card>
 
       <Card>
-        <h3 className="font-bold mb-2">{t('pipeDataQuality')}</h3>
+        <SectionTitle>{t('pipeDataQuality')}</SectionTitle>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <Metric label={t('pipeDuplicates')} value={String(quality.duplicate_answer_rows ?? '—')} />
           <Metric label={t('pipeStraightline')} value={String(quality.straightline_count ?? '—')} />
@@ -186,26 +186,33 @@ export default function ReportView({ report }: { report: any }) {
       </Card>
 
       <Card>
-        <h3 className="font-bold mb-3">{t('pipeDownloads')}</h3>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={!!exporting} onClick={() => download('pdf')}><Download size={16} />{exporting === 'pdf' ? t('pipeExporting') : t('pipeDownloadPdf')}</Button>
-          <Button variant="outline" disabled={!!exporting} onClick={() => download('html')}><Download size={16} />{t('pipeDownloadHtml')}</Button>
-          <Button variant="outline" disabled={!!exporting} onClick={() => download('xlsx')}><Download size={16} />{t('pipeDownloadExcel')}</Button>
-          <Button variant="outline" disabled={!!exporting} onClick={() => download('csv')}><Download size={16} />{t('pipeDownloadCsv')}</Button>
-          <Button variant="outline" disabled={!!exporting} onClick={() => download('wjx')}><Download size={16} />{t('pipeDownloadWjx')}</Button>
+        <SectionTitle>{t('pipeDownloads')}</SectionTitle>
+        <div className="grid sm:grid-cols-3 gap-4">
+          <div><div className="nav-group" style={{ padding: '0 0 6px' }}>{t('dlGroupReport')}</div>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={!!exporting} onClick={() => download('pdf')}><Download size={16} />{exporting === 'pdf' ? t('pipeExporting') : t('pipeDownloadPdf')}</Button>
+              <Button variant="outline" disabled={!!exporting} onClick={() => download('html')}><Download size={16} />{t('pipeDownloadHtml')}</Button>
+            </div></div>
+          <div><div className="nav-group" style={{ padding: '0 0 6px' }}>{t('dlGroupData')}</div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={!!exporting} onClick={() => download('xlsx')}><Download size={16} />{t('pipeDownloadExcel')}</Button>
+              <Button variant="outline" disabled={!!exporting} onClick={() => download('csv')}><Download size={16} />{t('pipeDownloadCsv')}</Button>
+            </div></div>
+          <div><div className="nav-group" style={{ padding: '0 0 6px' }}>{t('dlGroupWjx')}</div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={!!exporting} onClick={() => download('wjx')}><Download size={16} />{t('pipeDownloadWjx')}</Button>
+            </div></div>
         </div>
-        <p className="text-xs mt-3" style={{ color: 'var(--color-secondary)' }}>{t('pipeWjxHint')}</p>
+        <Hint>{t('pipeWjxHint')}</Hint>
         <p className="text-sm mt-1">{t('pipeWjxCols', { cols: (wjx.columns ?? '—') + (includeSource ? 0 : -1), rows: wjx.rows ?? report.sample_count ?? '—' })}</p>
         {(wjx.warnings ?? []).map((w: string, i: number) => (
-          <p key={i} className="text-sm mt-2 flex gap-2" style={{ color: 'var(--color-warning)' }}>
-            <AlertTriangle size={16} className="shrink-0" />{w}
-          </p>
+          <Alert key={i} tone="warn" className="mt-2">{w}</Alert>
         ))}
         <label className="flex gap-2 items-center text-sm mt-3">
           <input type="checkbox" checked={includeSource} onChange={(e) => setIncludeSource(e.target.checked)} />
           {t('pipeWjxSourceCol')}
         </label>
-        {msg && <p className="text-sm mt-3" style={{ color: 'var(--color-warning)' }}>{msg}</p>}
+        {msg && <Alert tone="warn" className="mt-3">{msg}</Alert>}
       </Card>
     </div>
   );
