@@ -105,3 +105,8 @@
   pytest 67 passed（新增门禁/托管 3 例）、vitest 15 passed、ruff 全过。
 - 待办：仓库转 Public、Altare 上实际执行部署脚本（游戏停服让端口）由父 agent
   与老大确认后进行；验收 B/G 仍 UNVERIFIED。
+
+## 2027-01-01 晚：GitHub Public + CI 全绿 + Altare 云端部署
+- 仓库 Winkiey/SurveyFlow-AI 经所有者同意转 Public；ci.yml 经网页编辑器补入（App 无 workflows 权限）。
+- CI 前两次 docker job 失败：frontend Dockerfile 构建上下文路径错误、backend Dockerfile 缺 README/cli/mcp_server 拷贝；两处修复后 CI 全绿（commit e7f16df），Docker 镜像构建在 GitHub Actions 实测通过；compose up 运行仍未实测。
+- 完整版部署 Altare minkie-test（游戏进程已停、文件保留）：单端口 31199、访问口令门禁、公网 https://minkie-game.go.altare.global/index.html（根路径被 Altare 前置层拦截，须带 /index.html）；health ok、无口令 401 实测。无 systemd，实例重启后需重跑 scripts/deploy_altare.sh。
