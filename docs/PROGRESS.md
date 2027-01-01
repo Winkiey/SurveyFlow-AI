@@ -110,3 +110,8 @@
 - 仓库 Winkiey/SurveyFlow-AI 经所有者同意转 Public；ci.yml 经网页编辑器补入（App 无 workflows 权限）。
 - CI 前两次 docker job 失败：frontend Dockerfile 构建上下文路径错误、backend Dockerfile 缺 README/cli/mcp_server 拷贝；两处修复后 CI 全绿（commit e7f16df），Docker 镜像构建在 GitHub Actions 实测通过；compose up 运行仍未实测。
 - 完整版部署 Altare minkie-test（游戏进程已停、文件保留）：单端口 31199、访问口令门禁、公网 https://minkie-game.go.altare.global/index.html（根路径被 Altare 前置层拦截，须带 /index.html）；health ok、无口令 401 实测。无 systemd，实例重启后需重跑 scripts/deploy_altare.sh。
+
+## 2027-01-01 夜：问卷星链接导入 500 修复
+- 根因：import-url 抓取/解析/保存任一异常未捕获（httpx 连接错误等）直接裸 500；且 WJX 页面结构解析有重复题（fieldset 包裹容器）、“其他”文本框污染题型、div.label 选项文本丢失、页面 chrome 输入成假题。
+- 修复：抓取带浏览器 UA/Accept-Language；失败全转结构化 ApiError（502 fetch_failed 带原因、422 parse_failed、500 save_failed）；parse_html 只取最内层容器、按题号去重保留选项全者、忽略 OtherText 陪衬框与无名 chrome 输入、div.label 选项文本、带锚点的 1-5/1-7 数字选项识别为 likert。
+- 实测：真实问卷链接本地抓取 200，解析 25 题（single_choice 17、likert 6、multiple_choice 2），选项文本完整；新增脱敏结构 fixture 回归测试 4 例（解析去重/题型、成功带 UA、抓取失败 502、无题目 422）。仅解析公开页面，不提交。

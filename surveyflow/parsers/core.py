@@ -212,9 +212,11 @@ def parse_html(content: str | bytes, title: str | None = None,
                              else "HTML 导入问卷")
     questions: list[Question] = []
     # Prefer explicit question containers; fall back to grouping by name.
-    containers = soup.select(
-        ".question, .field, .survey-question, fieldset, [data-question], "
-        ".div_question, .topic")
+    _sel = (".question, .field, .survey-question, fieldset, [data-question], "
+            ".div_question, .topic")
+    # Keep innermost containers only: a wrapping <fieldset> (WJX fieldset1)
+    # contains every question and would yield one bogus mixed-type question.
+    containers = [c for c in soup.select(_sel) if not c.select(_sel)]
     seen_inputs: set[int] = set()
     if containers:
         for c in containers:
@@ -224,7 +226,10 @@ def parse_html(content: str | bytes, title: str | None = None,
                 seen_inputs.update(id(i) for i in c.find_all(["input", "select", "textarea"]))
     leftover = [el for el in soup.find_all(["input", "select", "textarea"])
                 if id(el) not in seen_inputs
-                and el.get("type") not in ("hidden", "submit", "button")]
+                and el.get("type") not in ("hidden", "submit", "button")
+                # Unnamed page chrome (WJX matrixinput/clipVoteCode) is not a
+                # question when real containers were found.
+                and not (containers and not el.get("name"))]
     groups: dict[str, list] = {}
     for el in leftover:
         groups.setdefault(el.get("name") or f"field_{len(groups)}", []).append(el)
@@ -232,17 +237,42 @@ def parse_html(content: str | bytes, title: str | None = None,
         q = _question_from_inputs(els, len(questions), fallback_title=name)
         if q is not None:
             questions.append(q)
+    questions = _dedupe_questions(questions)
     return Survey(title=survey_title, source=source, questions=questions,
                   metadata={"parser": "html",
                             "needs_review": sum(1 for q in questions
                                                 if q.parse_status != ParseStatus.confirmed)})
 
 
+def _dedupe_questions(questions: list[Question]) -> list[Question]:
+    """Same id/title twice (wrapper + real container): keep the richer one."""
+    best: dict[str, Question] = {}
+    order: list[str] = []
+    for q in questions:
+        key = q.id or q.title
+        if key not in best:
+            best[key] = q
+            order.append(key)
+        elif len(q.options) > len(best[key].options):
+            best[key] = q
+    out = [best[k] for k in order]
+    for i, q in enumerate(out):
+        q.index = i
+    return out
+
+
 def _label_for(el) -> str:
     if el.get("id"):
-        lab = el.find_previous("label", attrs={"for": el["id"]})
+        # WJX uses <div class="label" for="q1_1">, not <label>.
+        lab = None
+        for anc in el.parents:  # WJX label div follows the input
+            if getattr(anc, "find", None):
+                lab = anc.find(attrs={"for": el["id"]})
+                if lab:
+                    break
         if lab:
-            return lab.get_text(" ", strip=True)
+            return re.sub(r"^[A-Z][.、]\s*", "",
+                          lab.get_text(" ", strip=True))
     parent_label = el.find_parent("label")
     if parent_label:
         return parent_label.get_text(" ", strip=True)
@@ -274,6 +304,13 @@ def _question_from_inputs(inputs: list, index: int, fallback_title: str = "",
         return None
     first = inputs[0]
     name = first.get("name") or f"q_{index+1}"
+    # Drop "其他___" companion text boxes (WJX OtherRadioText/OtherText,
+    # id tq<qid>_<n>) when real choice inputs exist; they are not a type.
+    if any((el.get("type") in ("radio", "checkbox")) for el in inputs):
+        inputs = [el for el in inputs
+                  if not (el.get("type") == "text" and (
+                      "Other" in " ".join(el.get("class") or [])
+                      or str(el.get("id") or "").startswith("tq")))] or inputs
     types = {el.name if el.name != "input" else (el.get("type") or "text")
              for el in inputs}
     qid = re.sub(r"[^A-Za-z0-9_]", "_", str(name)) or f"q_{index+1}"
@@ -286,8 +323,15 @@ def _question_from_inputs(inputs: list, index: int, fallback_title: str = "",
                        text=_label_for(el) or str(el.get("value") or i + 1))
                 for i, el in enumerate(inputs)]
         qtype = infer_type(title) or QuestionType.single_choice
-        if qtype == QuestionType.likert and len(opts) == 7:
-            qtype = QuestionType.likert7
+        nums = [re.match(r"^(\d+)", o.text) for o in opts]
+        if qtype == QuestionType.single_choice and len(opts) in (5, 7) \
+                and all(nums) and [int(m.group(1)) for m in nums if m] \
+                == list(range(1, len(opts) + 1)) and any(
+                    re.search(r"完全|非常|同意|符合|满意|agree|disagree", o.text)
+                    for o in opts):
+            qtype = QuestionType.likert if len(opts) == 5 else QuestionType.likert7
+        if qtype in (QuestionType.likert, QuestionType.likert7):
+            base = {**base, "scale_min": 1, "scale_max": len(opts)}
         return Question(**base, type=qtype, options=opts)
     if types == {"checkbox"}:
         opts = [Option(id=str(el.get("value") or f"opt_{i+1}"),

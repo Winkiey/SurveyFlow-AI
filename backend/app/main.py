@@ -512,28 +512,53 @@ def create_app(database_url: str | None = None,
         except SecurityError as e:
             raise ApiError(400, "ssrf_blocked", str(e)) from e
         # Fetch with per-redirect SSRF re-validation; never submit anything.
+        # Browser-like headers: some survey hosts (WJX) reject bare clients.
+        headers = {
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36 (KHTML, like Gecko) "
+                           "Chrome/120.0 Safari/537.36"),
+            "Accept-Language": "zh-CN,zh;q=0.9",
+            "Accept": "text/html,application/xhtml+xml",
+        }
         current = url
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-            for _ in range(4):
-                resp = await client.get(current)
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    current = str(resp.headers.get("location") or "")
-                    try:
-                        validate_public_url(current)
-                    except SecurityError as e:
-                        raise ApiError(400, "ssrf_blocked", str(e)) from e
-                    continue
-                break
-            else:
-                raise ApiError(400, "too_many_redirects", "重定向过多")
+        try:
+            async with httpx.AsyncClient(timeout=20, follow_redirects=False,
+                                         headers=headers) as client:
+                for _ in range(4):
+                    resp = await client.get(current)
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        current = str(resp.headers.get("location") or "")
+                        try:
+                            validate_public_url(current)
+                        except SecurityError as e:
+                            raise ApiError(400, "ssrf_blocked", str(e)) from e
+                        continue
+                    break
+                else:
+                    raise ApiError(400, "too_many_redirects", "重定向过多")
+        except ApiError:
+            raise
+        except httpx.HTTPError as e:
+            raise ApiError(502, "fetch_failed",
+                           f"抓取失败: {type(e).__name__}: {e}") from e
         if resp.status_code >= 400:
             raise ApiError(502, "fetch_failed", f"抓取失败 HTTP {resp.status_code}")
         if len(resp.content) > 10 * 1024 * 1024:
             raise ApiError(400, "too_large", "页面超过 10MB")
-        survey = parse_html(resp.content, source="url_snapshot")
+        try:
+            survey = parse_html(resp.content, source="url_snapshot")
+        except Exception as e:
+            raise ApiError(422, "parse_failed", f"页面解析失败: {e}") from e
+        if not survey.questions:
+            raise ApiError(422, "parse_failed",
+                           "未从页面解析出题目（可能需登录/验证码，或页面结构不支持）；"
+                           "可改用文本粘贴或文件上传导入")
         survey.metadata["source_url_host"] = httpx.URL(url).host
-        with db() as s:
-            save_survey(s, survey, "import-url")
+        try:
+            with db() as s:
+                save_survey(s, survey, "import-url")
+        except Exception as e:
+            raise ApiError(500, "save_failed", f"保存问卷失败: {e}") from e
         return ok({"survey": survey.model_dump(mode="json"),
                    "note": "仅解析公开页面结构，未提交任何数据"}, 201)
 
