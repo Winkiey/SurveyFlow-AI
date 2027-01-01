@@ -42,6 +42,8 @@ __all__ = [
     "normalize_rows",
     "infer_question_ids",
     "detect_numeric_question_ids",
+    "survey_scale_item_ids",
+    "expand_scale_rows",
     "parse_dimensions",
     "descriptive_stats",
     "cronbach_alpha",
@@ -150,6 +152,110 @@ def detect_numeric_question_ids(
         if numeric / len(valid) >= 0.8:
             out.append(q)
     return out
+
+
+# 信度/效度/相关只认问卷结构里的量表类题。单选等题目的数值编码
+# （如选项修复后的 "1"/"2"）不是量表分值，混进去会把 α 算错并误导结论；
+# 只有无问卷结构的数据集才退回 detect_numeric_question_ids 自动识别。
+SCALE_QUESTION_TYPES = {
+    "likert", "likert7", "rating_scale", "rating", "slider", "matrix_likert",
+}
+
+
+def _question_type(q: dict[str, Any]) -> str:
+    t = q.get("type")
+    return str(getattr(t, "value", t) or "").strip().lower()
+
+
+def _is_scale_question(q: dict[str, Any]) -> bool:
+    t = _question_type(q)
+    if t in SCALE_QUESTION_TYPES:
+        return True
+    # matrix_single 只有列带明确数值分值时才是数值子题（如矩阵量表被
+    # 解析成 matrix_single 且列 value=1..5）；无分值的分类矩阵不算量表。
+    if t == "matrix_single":
+        cols = [c for c in (q.get("columns") or []) if isinstance(c, dict)]
+        return bool(cols) and all(_as_float(c.get("value")) is not None
+                                  for c in cols)
+    return False
+
+
+def _scale_items(survey: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """问卷结构 → 量表题项列表（矩阵题展开为子题项）。
+
+    每项 {id, question_id, title, question, row}；矩阵子题 id 为
+    ``{题号}:{行id}``，与结论点名/前端展示共用同一口径。
+    """
+    items: list[dict[str, Any]] = []
+    for q in (survey or {}).get("questions") or []:
+        if not isinstance(q, dict) or not q.get("id") or not _is_scale_question(q):
+            continue
+        rows = [r for r in (q.get("rows") or []) if isinstance(r, dict)]
+        if _question_type(q).startswith("matrix") and rows:
+            for r in rows:
+                rid = str(r.get("id") or r.get("text") or "")
+                if not rid:
+                    continue
+                title = " · ".join(x for x in (q.get("title"), r.get("text")) if x)
+                items.append({"id": f"{q['id']}:{rid}", "question_id": q["id"],
+                              "title": title or f"{q['id']}:{rid}",
+                              "question": q, "row": r})
+        else:
+            items.append({"id": q["id"], "question_id": q["id"],
+                          "title": q.get("title") or q["id"],
+                          "question": q, "row": None})
+    return items
+
+
+def survey_scale_item_ids(survey: dict[str, Any] | None) -> list[str]:
+    """问卷结构中的量表题项 id（矩阵展开子题）；无结构返回 []。"""
+    return [it["id"] for it in _scale_items(survey)]
+
+
+def _resolve_scale_value(value: Any, choices: list[dict[str, Any]]) -> float | None:
+    """量表答案 → 数值：数值本身 / 选项 id / 选项文本 → 分值或序号。"""
+    num = _as_float(value)
+    if num is not None:
+        return num
+    if _is_missing(value):
+        return None
+    for i, c in enumerate(choices):
+        if str(value) in (str(c.get("id")), str(c.get("text"))):
+            v = _as_float(c.get("value"))
+            return v if v is not None else float(i + 1)
+    return None
+
+
+def expand_scale_rows(
+    rows: Any, survey: dict[str, Any] | None
+) -> tuple[list[dict[str, Any]], list[str], dict[str, str]]:
+    """按问卷结构把样本展开成量表题项数值行。
+
+    返回 (rows, item_ids, item_titles)。非量表题不出现在结果里；
+    矩阵量表题按行展开子题，列 id/文本解析为分值。无问卷结构或
+    无量表题时 item_ids 为空，调用方不得再自动识别数值列兜底。
+    """
+    flat = normalize_rows(rows)
+    items = _scale_items(survey)
+    out: list[dict[str, Any]] = []
+    for r in flat:
+        nr: dict[str, Any] = {}
+        for it in items:
+            q, row = it["question"], it["row"]
+            raw = r.get(it["question_id"])
+            if row is not None:
+                sub = None
+                if isinstance(raw, dict):
+                    sub = raw.get(row.get("id"), raw.get(row.get("text")))
+                choices = [c for c in (q.get("columns") or [])
+                           if isinstance(c, dict)]
+                nr[it["id"]] = _resolve_scale_value(sub, choices)
+            else:
+                choices = [c for c in (q.get("options") or [])
+                           if isinstance(c, dict)]
+                nr[it["id"]] = _resolve_scale_value(raw, choices)
+        out.append(nr)
+    return out, [it["id"] for it in items], {it["id"]: it["title"] for it in items}
 
 
 def parse_dimensions(dimensions: Any) -> dict[str, list[str]]:
@@ -498,16 +604,19 @@ def reliability(
     scale_max: float = 5,
     dimensions: Any = None,
     missing: str = "listwise",
+    auto_detect: bool = True,
 ) -> dict[str, Any]:
     """信度分析汇总（不抛裸异常；不适用时 applicable=False 并说明）。
 
     dimensions 可为 ``[{id, name, question_ids}]`` 或 ``{名称: [题号]}``。
     返回 alpha / standardized_alpha / mcdonalds_omega / citc /
     alpha_if_deleted / per_dimension / interpretation / warnings 等。
+    auto_detect=False 表示题项已由问卷结构确定（哪怕不足 2 道），
+    不得再自动识别数值列把单选编码等混进来。
     """
     qids = [q for q in (question_ids or []) if q not in _META_KEYS]
     auto_detected = False
-    if len(qids) < 2:
+    if auto_detect and len(qids) < 2:
         # 未指定题目（如导出文件回导入的数据集无问卷结构）：自动识别
         # 数值型题目列，避免把元数据/文本选项列当题或直接 k=0。
         detected = detect_numeric_question_ids(rows, qids or None)
@@ -594,7 +703,8 @@ def reliability(
     # 分维度（留空则不拆，只算总信度）
     dim_map = parse_dimensions(dimensions)
     for name, dq in dim_map.items():
-        dq = [q for q in dq if q in qids] or dq
+        # 维度题号严格限定在参与信度的题项内，非量表题不借维度混入
+        dq = [q for q in dq if q in qids]
         if len(dq) >= 2:
             result["per_dimension"][name] = reliability(
                 rows, dq, [r for r in rev if r in dq], scale_min, scale_max
@@ -938,12 +1048,28 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
     qids = [q for q in qids if q not in _META_KEYS]
     # 只保留数据中实际出现的题（survey 题号与数据不一致时以数据为准并注明）
     present = [q for q in qids if any(q in r for r in flat)] or qids
-    # 信度/相关/KMO/Bartlett/EFA 只用数值型题目列：元数据列与文本选项
-    # 列混进去会让矩阵全是缺失或把 survey_id 当题目。显式指定
-    # question_ids 时在指定范围内识别；识别不足 2 道则尊重显式指定。
-    numeric = detect_numeric_question_ids(flat, present)
-    if cfg.get("question_ids") and len(numeric) < 2:
-        numeric = present
+    # 信度/效度/相关口径：有问卷结构时只用量表类题（likert/scale/
+    # matrix 数值子题，以问卷定义为准），单选等题目的数值编码绝不
+    # 混入；无问卷结构（导出回导入的数据集）才自动识别数值列。
+    # 显式指定 question_ids 时尊重调用方指定范围。
+    has_survey = bool(survey.get("questions"))
+    scale_flat, scale_ids, item_titles = expand_scale_rows(flat, survey)
+    if cfg.get("question_ids"):
+        numeric = detect_numeric_question_ids(flat, present)
+        if len(numeric) < 2:
+            numeric = present
+        stat_rows, auto_detect = flat, True
+    elif has_survey:
+        numeric = [i for i in scale_ids
+                   if i.split(":", 1)[0] in present]
+        stat_rows, auto_detect = scale_flat, False
+        # 反向题按题号标注时展开到矩阵子题
+        reverse_ids = [i for i in numeric
+                       if i in reverse_ids
+                       or i.split(":", 1)[0] in reverse_ids]
+    else:
+        numeric = detect_numeric_question_ids(flat, present)
+        stat_rows, auto_detect = flat, True
     excluded_meta = sorted({k for r in flat for k in r if k in _META_KEYS})
 
     def _on(key: str, default: bool = True) -> bool:
@@ -953,6 +1079,8 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
     result: dict[str, Any] = {
         "question_ids": present,
         "numeric_question_ids": numeric,
+        "scale_question_ids": numeric if has_survey and not cfg.get("question_ids") else [],
+        "item_titles": item_titles,
         "excluded_meta_columns": excluded_meta,
         "n": len(flat),
         "synthetic_data_notice": (
@@ -965,20 +1093,21 @@ def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str
     steps = [
         ("descriptive", lambda: descriptive_stats(flat, present)),
         ("reliability", lambda: reliability(
-            flat, rel_cfg.get("question_ids", numeric),
+            stat_rows, rel_cfg.get("question_ids", numeric),
             rel_cfg.get("reverse_ids", reverse_ids),
             rel_cfg.get("scale_min", scale_min),
             rel_cfg.get("scale_max", scale_max),
             rel_cfg.get("dimensions", dimensions),
             cfg.get("missing_strategy", "listwise"),
+            auto_detect=auto_detect and "question_ids" not in rel_cfg,
         )),
         ("correlation", lambda: correlation_matrix(
-            flat, numeric, cfg.get("correlation_method", "pearson"),
+            stat_rows, numeric, cfg.get("correlation_method", "pearson"),
             "pairwise" if cfg.get("missing_strategy") == "pairwise" else "listwise",
         )),
-        ("kmo", lambda: kmo(flat, numeric)),
-        ("bartlett", lambda: bartlett(flat, numeric)),
-        ("efa", lambda: efa(flat, numeric, cfg.get("n_factors"))),
+        ("kmo", lambda: kmo(stat_rows, numeric)),
+        ("bartlett", lambda: bartlett(stat_rows, numeric)),
+        ("efa", lambda: efa(stat_rows, numeric, cfg.get("n_factors"))),
     ]
     for key, fn in steps:
         if not _on(key):
@@ -1003,6 +1132,7 @@ def build_conclusions(analysis: dict[str, Any] | None,
     a = analysis or {}
     titles = {q.get("id"): q.get("title") for q in (survey or {}).get("questions", [])
               if isinstance(q, dict)}
+    titles.update(a.get("item_titles") or {})  # 矩阵子题等展开题项标题
 
     def label(qid: str) -> str:
         t = titles.get(qid)
@@ -1036,6 +1166,9 @@ def build_conclusions(analysis: dict[str, Any] | None,
                 "存在未标注的反向题，或模拟生成时一致性约束太弱。"
                 "建议先核对反向题与维度划分，不要靠删数据凑指标。", alpha=round(alpha, 3))
         citc = rel.get("citc") or {}
+        # 点名只针对参与信度计算的题项，非量表题绝不出现在结论里
+        rel_items = set(rel.get("question_ids") or citc)
+        citc = {q: v for q, v in citc.items() if q in rel_items}
         low = sorted(((q, v) for q, v in citc.items() if v is not None and v < 0.3),
                      key=lambda x: x[1])
         if low:

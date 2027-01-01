@@ -1126,19 +1126,24 @@ def create_app(database_url: str | None = None,
         if isinstance(config.get("dimensions"), str) and not config["dimensions"].strip():
             config.pop("dimensions", None)
         if kind == "reliability":
+            # 与报告同一口径：有问卷结构只用量表题（矩阵展开子题），
+            # 单选数值编码不混入；无结构才自动识别数值列。
             qids = config.get("question_ids") or []
-            if not qids and survey:
-                qids = [q["id"] for q in survey.get("questions", [])
-                        if q.get("type") in ("likert", "likert7", "rating_scale",
-                                             "rating", "matrix_likert")]
             reverse_ids = config.get("reverse_ids")
             if reverse_ids is None and survey:
                 reverse_ids = [q["id"] for q in survey.get("questions", [])
                                if q.get("reverse_scored")]
+            stat_rows, auto_detect = rows, True
+            if not qids and survey and survey.get("questions"):
+                stat_rows, qids, _ = stats.expand_scale_rows(rows, survey)
+                auto_detect = False
+                reverse_ids = [i for i in qids
+                               if i in (reverse_ids or [])
+                               or i.split(":", 1)[0] in (reverse_ids or [])]
             result = stats.reliability(
-                rows, qids, reverse_ids or [],
+                stat_rows, qids, reverse_ids or [],
                 config.get("scale_min", 1), config.get("scale_max", 5),
-                config.get("dimensions"))
+                config.get("dimensions"), auto_detect=auto_detect)
         else:
             flags = {"descriptive": {"descriptive": True, "reliability": False,
                                      "correlation": False, "kmo": False,

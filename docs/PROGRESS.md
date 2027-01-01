@@ -135,3 +135,8 @@
 - 真 PDF 报告（reportlab + 内置 STSong-Light 中文字体，新增依赖 reportlab>=4，Docker pip install . 自动带上）；HTML 报告升级同一版式（概览/结论/CITC/效度）。导出 pdf 不再映射 html；报告类导出自动现算完整分析。顺带修 strip_secrets 误剥 token 用量字段（白名单放行计数键，凭证仍剥）。
 - 问卷星「Excel 导入答卷」格式（官方限制 2027-01-02 查问卷星帮助中心 helpid=259 核实：免费版≤20列、单次≤10000行、文件≤2M、须表头）：表头题号.标题、每行一份答卷、选项文本（多选「、」连接）、量表分值、无元数据列、默认附「数据来源=synthetic 合成模拟」列（可关），文件名带 wjx_synthetic_import。行>10000 或文件>2M 自动按行拆多份；列>20 页面明确警告免费版导不进去、按列拆破坏完整性、建议升级（专业版 50 列/标准版 100 列）或减题。不做向问卷星正式问卷自动提交。
 - 测试：新增 unit 8 例（结论/问卷星结构/拆分/限制/PDF+HTML 齐全）+ 集成 1 例（Mock 100 条→报告→五格式导出下载）；pytest 88 passed、vitest 23 passed（新增流水线 4 例）、前端 build/tsc、ruff 全过。本地单端口种 25 题问卷 Mock 100 条实测 α=0.794、报告页与下载区截图 docs/assets/pipeline-report.png、pipeline-downloads.png（26 列警告正确显示）。
+
+## 2027-01-02：报告信度口径修复（量表题限定）
+- 实测 bug：云端任务单独调 /analysis/reliability 得 α=0.492（k=6，q14-q19，正确），新报告接口 conclusions 却报 α=0.229 并点名 q2/q3/q5/q6/q8 等单选题。根因：reliability 接口按问卷结构只取 likert 题，报告走 analyze_dataset 全量分析时却按「数值列自动识别」选题，单选答案的数值编码（选项修复后的 1/2/3…）被当量表分值混入信度/效度/相关。
+- 修复：统计层新增量表题口径（survey_scale_item_ids/expand_scale_rows）——有问卷结构时信度/效度/相关只用量表类题（likert/likert7/rating_scale/rating/slider/matrix_likert，matrix_single 仅列带数值分值时展开数值子题，子题 id「题号:行id」），无量表题明确不可计算、不拿单选编码兜底；无问卷结构（导出回导入数据集）才自动识别数值列。描述统计仍含全部题。单独 reliability 接口与报告共用同一展开口径，α 一致；维度题号严格限定在参与信度题项内；build_conclusions 点名只针对参与信度计算的题（矩阵子题带标题）。
+- 测试：新增回归 3 例（25 题形状：单选数值编码+6 likert，断言报告 α/CITC 与单独 reliability 完全一致、k=6、相关/KMO/Bartlett/EFA 只含 q14-q19、结论不点名非量表题、描述含全部题；纯单选问卷不兜底；矩阵量表子题展开）。pytest 91 passed、vitest 23 passed、前端 build/tsc、ruff 全过。未推远程未部署。

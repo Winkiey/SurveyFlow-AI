@@ -11,6 +11,7 @@ from surveyflow.statistics.core import (
     descriptive_stats,
     detect_numeric_question_ids,
     efa,
+    expand_scale_rows,
     infer_question_ids,
     kmo,
     mcdonalds_omega,
@@ -19,6 +20,7 @@ from surveyflow.statistics.core import (
     reliability,
     reverse_score,
     standardized_alpha,
+    survey_scale_item_ids,
 )
 
 __all__ = [
@@ -40,4 +42,6 @@ __all__ = [
     "efa",
     "analyze_dataset",
     "build_conclusions",
+    "survey_scale_item_ids",
+    "expand_scale_rows",
 ]

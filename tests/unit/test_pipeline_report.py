@@ -5,7 +5,12 @@ import openpyxl
 import pytest
 
 from surveyflow.exporters import export_task, wjx_limits
-from surveyflow.statistics import analyze_dataset, build_conclusions
+from surveyflow.statistics import (
+    analyze_dataset,
+    build_conclusions,
+    expand_scale_rows,
+    reliability,
+)
 
 SURVEY = {"title": "算法推荐与焦虑（测试）", "questions": [
     {"id": "q1", "type": "single_choice", "title": "性别",
@@ -135,3 +140,109 @@ def test_pdf_and_html_report_complete(tmp_path):
                    "CITC", "效度分析", "KMO", "Bartlett", "相关性矩阵",
                    "数据质量"):
         assert needle in html_text, needle
+
+
+def _survey_25():
+    """老大真实问卷形状：25 题，量表仅 q14-q19，其余单选/多选。"""
+    questions = []
+    for j in range(1, 26):
+        if 14 <= j <= 19:
+            questions.append({"id": f"q{j}", "type": "likert",
+                              "title": f"量表题{j}"})
+        elif j in (4, 7):
+            questions.append({"id": f"q{j}", "type": "multiple_choice",
+                              "title": f"多选题{j}"})
+        else:
+            questions.append({"id": f"q{j}", "type": "single_choice",
+                              "title": f"单选题{j}"})
+    return {"title": "算法推荐对大学生心理焦虑影响的问卷（测试）",
+            "questions": questions}
+
+
+def _rows_25(n=100, seed=11):
+    """单选答案为数值编码（真实 DeepSeek 修复后形状），量表 1-5。"""
+    rng = random.Random(seed)
+    rows = []
+    for i in range(n):
+        trait = rng.gauss(0, 1)
+        answers = {}
+        for j in range(1, 26):
+            if 14 <= j <= 19:
+                answers[f"q{j}"] = max(1, min(5, round(
+                    3 + trait + rng.gauss(0, 0.9))))
+            elif j in (4, 7):
+                answers[f"q{j}"] = [rng.randint(1, 4)]
+            else:  # 单选数值编码：与量表无关的随机编码
+                answers[f"q{j}"] = rng.randint(1, 4)
+        rows.append({"sample_id": f"s{i}", "source": "synthetic",
+                     "answers": answers})
+    return rows
+
+
+def test_report_reliability_only_scale_items_25q():
+    """回归：报告信度口径曾把单选数值编码当量表题，α 与单独接口不一致。"""
+    survey, rows = _survey_25(), _rows_25()
+    a = analyze_dataset(rows, {"survey": survey})
+    a["conclusions"] = build_conclusions(a, survey)
+    scale_ids = [f"q{j}" for j in range(14, 20)]
+    rel = a["reliability"]
+    assert rel["question_ids"] == scale_ids and rel["k"] == 6
+    assert a["scale_question_ids"] == scale_ids
+    assert a["correlation"]["question_ids"] == scale_ids
+    assert a["kmo"]["question_ids"] == scale_ids
+    assert a["bartlett"]["question_ids"] == scale_ids
+    assert set(a["efa"]["loadings"]) == set(scale_ids)
+    # 与单独 reliability（同口径展开）α 完全一致
+    stat_rows, qids, _ = expand_scale_rows(rows, survey)
+    direct = reliability(stat_rows, qids, [], 1, 5, None, auto_detect=False)
+    assert rel["alpha"] == direct["alpha"]
+    assert rel["citc"] == direct["citc"]
+    # 描述统计仍含全部题
+    assert "q1" in a["descriptive"] and "q25" in a["descriptive"]
+    # 结论点名只针对量表题，绝不出现 q2/q3/q5 等单选题
+    for c in a["conclusions"]:
+        for item in c["params"].get("items", []):
+            assert item in scale_ids, c
+    citc_text = " ".join(c["text"] for c in a["conclusions"]
+                         if c["code"].startswith("citc"))
+    for j in (2, 3, 5, 6, 8):
+        assert f"q{j}（" not in citc_text
+
+
+def test_no_scale_questions_no_numeric_fallback():
+    """有问卷结构但无量表题：信度不可计算，不拿单选编码兜底。"""
+    survey = {"title": "纯单选", "questions": [
+        {"id": f"q{j}", "type": "single_choice", "title": f"单选{j}"}
+        for j in range(1, 7)]}
+    rng = random.Random(1)
+    rows = [{"sample_id": f"s{i}", "source": "synthetic",
+             "answers": {f"q{j}": rng.randint(1, 5) for j in range(1, 7)}}
+            for i in range(50)]
+    a = analyze_dataset(rows, {"survey": survey})
+    assert a["reliability"]["applicable"] is False
+    assert a["reliability"]["alpha"] is None
+    assert a["reliability"]["k"] == 0
+    assert a["scale_question_ids"] == []
+
+
+def test_matrix_likert_subitems_in_reliability():
+    """矩阵量表题展开数值子题参与信度，单选编码不混入。"""
+    survey = {"title": "矩阵", "questions": [
+        {"id": "q1", "type": "single_choice", "title": "性别"},
+        {"id": "q2", "type": "matrix_likert", "title": "焦虑矩阵",
+         "rows": [{"id": f"r{j}", "text": f"子题{j}"} for j in range(1, 5)],
+         "columns": [{"id": f"c{j}", "text": str(j), "value": j}
+                     for j in range(1, 6)]}]}
+    rng = random.Random(2)
+    rows = []
+    for i in range(80):
+        trait = rng.gauss(0, 1)
+        rows.append({"sample_id": f"s{i}", "source": "synthetic", "answers": {
+            "q1": rng.randint(1, 2),
+            "q2": {f"r{j}": f"c{max(1, min(5, round(3 + trait + rng.gauss(0, 0.6))))}"
+                   for j in range(1, 5)}}})
+    a = analyze_dataset(rows, {"survey": survey})
+    assert a["reliability"]["question_ids"] == [f"q2:r{j}" for j in range(1, 5)]
+    assert a["reliability"]["k"] == 4
+    assert a["reliability"]["alpha"] is not None
+    assert a["item_titles"]["q2:r1"] == "焦虑矩阵 · 子题1"
