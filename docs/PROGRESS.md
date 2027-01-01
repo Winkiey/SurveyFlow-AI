@@ -1,0 +1,86 @@
+# 进度（PROGRESS）
+
+> 更新：2027-01-01（北京时间）。状态如实填写；无实测证据不标 PASS。
+> 环境：Python 3.12.3 / Node v24.22.1 / npm 10.9.4 / git 2.43；`uv`、`pnpm`、`docker` 不在 PATH，
+> 本地用 pip venv + npm 验证，uv/pnpm/Docker 文件已按规范写但标 UNVERIFIED。
+
+## Phase 0–11 状态表（按 PROJECT_SPEC §27）
+
+| Phase | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| 0 | 技术调研及需求分析 | 已完成 | docs/RESEARCH.md（8 次检索、来源 URL、未验证项）、PRD/ARCHITECTURE/DECISIONS |
+| 1 | 工程初始化 | 已完成（本地 git；GitHub 远程未建，待所有者授权） | Monorepo 目录、pyproject、frontend 脚手架、AGENTS.md |
+| 2 | 问卷引擎 | 已完成 | surveyflow/schemas（20 题型）、parsers（JSON/Excel/CSV/文本/HTML）、adapters；pytest 覆盖 |
+| 3 | LLM 引擎 | 已完成（真实供应商 UNVERIFIED） | Mock + OpenAI-compatible Provider、8 供应商预设、结构化输出、usage/cost、7 个 Prompt 模板 |
+| 4 | 工作流引擎 | 已完成 | 自然语言规则解析、校验、批量异步/暂停/恢复/取消/断点、预算 |
+| 5 | 后端系统 | 已完成 | FastAPI /api/v1 全端点 + SSE、SQLite/SQLAlchemy 11 表 |
+| 6 | Web 前端 | 已完成（联调通过） | 9 类页面、六步向导、深浅色、中文默认；build/tsc/vitest 通过；截图 docs/assets/ |
+| 7 | 统计分析 | 已完成 | 描述/Alpha/标准化 Alpha/Omega/CITC/删题 Alpha/KMO/Bartlett/相关/EFA；与 pingouin/factor_analyzer 对拍；11 sheet Excel 导出 |
+| 8 | 问卷平台适配 | 部分完成 | WJX 仅授权预览页 HTML 解析（真实平台 UNVERIFIED）；本地授权测试页 + Playwright 填写实测通过 |
+| 9 | 智能体调用 | 已完成 | CLI 全命令实测；MCP 19 工具 stdio 握手/tools/list/call 实测 |
+| 10 | 工程化 | 部分完成 | pytest 全量通过（见下）、ruff 全过、前端 build/tsc/vitest 通过、Playwright 截图；Key 加密/Alembic/万条压测已落地（2027-01-01 补强）；Docker/CI 未实际运行（无 Docker） |
+| 11 | 最终 GitHub 项目交付 | 进行中 | 本地验收 A/C/D/E/F/H/I/J 实测（见下）；GitHub 仓库未创建（待授权）、未转 Public |
+| - | Muse Space 轻量版 | 未开始（主项目验收后） | - |
+
+## 验收 A–J 表（按 PROJECT_SPEC §28）
+
+| 项 | 场景 | 状态 | 证据 |
+|---|---|---|---|
+| A | 无 Key、Mock + 示例问卷生成 100 条 → 统计 → 下载 Excel | **PASS** | `scripts/acceptance_check.py` 实测：completed 100/100、alpha=0.525（3 题量表）、Excel 11 sheet、25957 bytes |
+| B | 真实模型 Key 连接并实际调用 | **UNVERIFIED** | 无真实 Key；OpenAI-compatible 代码与错误分类已实现，未实测 |
+| C | 导入问卷 + 自然语言要求 → 可编辑结构化配置 | **PASS** | acceptance_check C：500 条/中文/主观≤100 字/导出 xlsx+json 正确解析 |
+| D | 上传已有 Excel → 量表/反向计分/信度/相关/报告导出 | **PASS** | acceptance_check D：60 行 Excel 导入、反向计分后 alpha=0.982、相关矩阵返回 |
+| E | 1000 条任务中途停止应用、重启恢复不重复 | **PASS** | 暂停于 10/1000 → 杀后端 → 重启状态 paused 10/1000 → resume → completed 1000/1000，样本 ID 1000 个全唯一 |
+| F | 外部 Agent 经 CLI 或 MCP 调用核心工作流 | **PASS** | CLI parse/validate/estimate/simulate(300 条→四格式导出)/task list 实测；MCP stdio 19 工具握手与调用实测（pytest） |
+| G | Docker Compose 干净环境部署 | **UNVERIFIED** | 本机无 Docker；compose/Dockerfile 已写，未构建运行 |
+| H | 浏览器自动化在本地授权测试问卷完成解析/填写/逻辑检查 | **PASS**（本地） | Playwright 打开 /test-survey 填写并提交，返回 source=synthetic 记录；截图 docs/assets/test-survey-filled.png。第三方平台未测、不提交 |
+| I | 前端主要按钮真实功能、无占位页 | **PASS**（主要路径） | 9 页面真实接 API；工作台显示真实任务数据（截图）。英文 i18n 全覆盖（357 key，en 截图 docs/assets/dashboard-en.png、wizard-en.png） |
+| J | 统计固定样本对照验证 | **PASS** | alpha 与手算误差 <1e-9、与 pingouin 0.7.0 对拍 <1e-6；KMO/Bartlett 与 factor_analyzer 对拍；完全相关 alpha=1、正交 alpha=0 |
+
+## 测试与构建证据（2027-01-01 实测）
+
+- Python：`.venv/bin/python -m pytest -q` → **45 passed**；ruff check → All checks passed
+- 前端：`npm run build` 通过；`npx tsc --noEmit` 通过；`npm run test` 2 文件 6 测试通过
+- 联调：后端 127.0.0.1:8000 + 前端 Vite 127.0.0.1:3000（proxy /api），工作台显示后端已连接与真实任务
+- 截图：docs/assets/dashboard.png、wizard.png、models.png、analysis.png、history.png、test-survey.png、test-survey-filled.png
+
+## 未完成 / 未验证清单
+
+- 真实 LLM 供应商无 Key 未实测（B）
+- Docker Compose / 镜像构建、GitHub Actions、uv sync、pnpm install 未实际运行（G；环境缺失）
+- 问卷星真实平台能力未验证：官方 API 仅旗舰版（调研结论），预览页 DOM 稳定性未测；不向第三方提交
+- Omega 为单因子主成分载荷近似、EFA 为 PCA+varimax，非 CFA/ML，已注明
+- PostgreSQL 迁移路径未验证（无 PG 环境，UNVERIFIED）
+- >10 万条导出未压测（流式导出内存有界设计，UNVERIFIED）
+- GitHub 远程仓库未创建/未推送（待所有者授权，开发期 Private）；Muse Space 未开始
+
+## 补强轮（2027-01-01，老大选定：Key 加密 / Alembic / 万条压测）
+
+- **API Key 加密存储**：Fernet（cryptography），密文 `enc:v1:` 前缀；主密钥
+  `SURVEYFLOW_MASTER_KEY` > `SURVEYFLOW_MASTER_KEY_FILE` > 数据目录 `.master_key`
+  （自动生成、0600、git-ignore）；旧明文启动自动迁移；错误/缺失主密钥返回明确
+  `master_key_error`。测试 `tests/unit/test_secret_storage.py` 6 项。
+- **Alembic 迁移**：`alembic.ini` + `backend/migrations/`，首迁移 `0001_initial`
+  覆盖 11 表；启动自动 upgrade head，旧 create_all 库自动 stamp 保数据；
+  CLI `surveyflow migrate`。实测空库 upgrade、downgrade/upgrade 往返、旧库 stamp
+  （`tests/unit/test_migrations.py` 3 项 + 命令行往返）。PostgreSQL UNVERIFIED。
+- **万条压测**（Mock，`scripts/perf_benchmark.py`，详见 docs/PERFORMANCE.md）：
+  10/100/1000/10000 条失败率 0；优化（批量落库 200 条/事务 + SQLite WAL +
+  样本不驻留内存）后 10000 条运行 57.069s → 16.217s（617 条/秒），
+  traced 峰值内存 199.2MB → 132.1MB，XLSX 导出 14.35s、CSV 3.21s。
+- 验收 B（真实模型）/ G（Docker）仍 **UNVERIFIED**，未变。
+
+## 补强轮二（2027-01-01，老大选定：流式导出 / 英文 i18n）
+
+- **流式导出（KI-007 关闭）**：XLSX 改 xlsxwriter constant_memory 逐行落盘，
+  11 sheet/表头样式/冻结/筛选/公式注入防护/合成标识/密钥过滤保留；CSV/JSON
+  分批流式，任务样本 DB yield_per(500) 分批迭代。万条直测 XLSX 11.78s→5.19s、
+  峰值内存 100.1MB→3.5MB；API 端到端 XLSX 14.35s→12.59s（tracemalloc 口径，
+  关 tracemalloc 3.58s）、全程 traced 峰值 132.1MB→62.7MB。详见 PERFORMANCE.md。
+  取舍：迭代器列发现 peek 前 200 行、单元格 >32767 字符截断等已记录。
+- **英文 i18n 全覆盖**：357 key 双语（zh-CN 默认），9 页面/向导/错误提示全接入，
+  语言偏好 localStorage 持久化（仅 lang/theme/collapsed）；en 字典无中文、源码
+  硬编码中文排查零残留（问卷内容除外）；vitest 15 例含 key 一致性/缺失检测/
+  真实点击切换。en 模式实机截图 docs/assets/dashboard-en.png、wizard-en.png 核看无溢出。
+- 测试：pytest 64 passed、ruff 全过、前端 build/tsc/vitest 15 passed。
+- 验收 B（真实模型）/ G（Docker）仍 **UNVERIFIED**，未变。

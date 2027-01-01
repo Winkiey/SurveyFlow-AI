@@ -1,0 +1,2 @@
+/** @type {import('tailwindcss').Config} */
+export default { darkMode:'class', content:['./index.html','./src/**/*.{ts,tsx}'], theme:{extend:{colors:{primary:'var(--color-primary)',background:'var(--color-background)',surface:'var(--color-surface)',foreground:'var(--color-text)',secondary:'var(--color-secondary)',border:'var(--color-border)',success:'var(--color-success)',warning:'var(--color-warning)',error:'var(--color-error)'},borderRadius:{lg:'10px'}}}, plugins:[] };

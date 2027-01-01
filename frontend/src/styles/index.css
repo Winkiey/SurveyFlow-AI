@@ -1,0 +1,17 @@
+@tailwind base; @tailwind components; @tailwind utilities;
+:root{--color-primary:#2563EB;--color-background:#F8FAFC;--color-surface:#FFFFFF;--color-text:#0F172A;--color-secondary:#64748B;--color-border:#E2E8F0;--color-success:#16A34A;--color-warning:#D97706;--color-error:#DC2626}
+.dark{--color-primary:#3B82F6;--color-background:#0B1220;--color-surface:#111827;--color-text:#F1F5F9;--color-secondary:#94A3B8;--color-border:#1F2937;--color-success:#22C55E;--color-warning:#F59E0B;--color-error:#EF4444}
+body{background:var(--color-background);color:var(--color-text);font-family:Inter,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:12px;padding:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;font-size:14px;font-weight:500;border:1px solid transparent;cursor:pointer;transition:.15s}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-primary{background:var(--color-primary);color:#fff}.btn-primary:hover:not(:disabled){filter:brightness(1.1)}
+.btn-outline{background:var(--color-surface);border-color:var(--color-border);color:var(--color-text)}
+.btn-ghost{background:transparent;color:var(--color-text)}.btn-ghost:hover{background:var(--color-border)}
+.btn-danger{background:var(--color-error);color:#fff}
+.input,select.input,textarea.input{width:100%;padding:8px 10px;border:1px solid var(--color-border);border-radius:8px;background:var(--color-surface);color:var(--color-text);font-size:14px}
+.input:focus{outline:2px solid var(--color-primary);outline-offset:1px}
+.label{display:block;font-size:13px;font-weight:500;margin-bottom:4px}
+.badge{display:inline-flex;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid var(--color-border)}
+table.tbl{width:100%;border-collapse:collapse;font-size:14px}table.tbl th,table.tbl td{padding:8px 10px;border-bottom:1px solid var(--color-border);text-align:left}
+:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}

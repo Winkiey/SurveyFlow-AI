@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+pydantic
+sqlalchemy
+httpx
+pandas
+numpy
+scipy
+openpyxl
+python-multipart
+pyyaml
+beautifulsoup4
+lxml
+alembic
+cryptography

@@ -1,0 +1,23 @@
+"""Provider presets. Real-provider behaviour is UNVERIFIED without a key."""
+PROVIDER_PRESETS: dict[str, dict] = {
+    "mock": {"base_url": None, "default_model": "mock-deterministic",
+             "description": "离线确定性 Mock，无需 Key，seed 可复现", "verified": True},
+    "openai": {"base_url": "https://api.openai.com/v1", "default_model": "gpt-4o-mini",
+               "description": "OpenAI 官方 API（OpenAI-compatible）", "verified": False},
+    "deepseek": {"base_url": "https://api.deepseek.com/v1", "default_model": "deepseek-chat",
+                 "description": "DeepSeek（OpenAI-compatible）", "verified": False},
+    "anthropic": {"base_url": "https://api.anthropic.com/v1", "default_model": "claude-sonnet-4-5",
+                  "description": "Anthropic；经 OpenAI-compatible 网关时填网关地址", "verified": False},
+    "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+               "default_model": "gemini-2.5-flash",
+               "description": "Google Gemini OpenAI-compatible 端点", "verified": False},
+    "qwen": {"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+             "default_model": "qwen-plus",
+             "description": "阿里云通义千问 compatible-mode", "verified": False},
+    "ollama": {"base_url": "http://127.0.0.1:11434/v1", "default_model": "llama3.1",
+               "description": "本地 Ollama（OpenAI-compatible），通常无需 Key", "verified": False},
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "default_model": "openai/gpt-4o-mini",
+                   "description": "OpenRouter 聚合网关", "verified": False},
+    "custom": {"base_url": None, "default_model": "",
+               "description": "任意 OpenAI-compatible 端点，自行填写 base_url", "verified": False},
+}

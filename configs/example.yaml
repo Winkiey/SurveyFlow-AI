@@ -1,0 +1,43 @@
+# SurveyFlow AI example config (no real secrets; keys via environment variables)
+survey:
+  source: examples/demo_survey.json
+  source_type: json
+  authorized: true
+models:
+  objective:
+    provider: mock            # openai|deepseek|anthropic|gemini|qwen|ollama|openrouter|openai_compatible|mock
+    model: mock-v1
+    base_url: null
+    api_key_env: OPENAI_API_KEY   # name of env var, never the key itself
+    temperature: 0.7
+    max_tokens: 1024
+    timeout_seconds: 60
+    max_retries: 3
+  subjective:
+    provider: mock
+    model: mock-v1
+    base_url: null
+    api_key_env: OPENAI_API_KEY
+    temperature: 0.9
+    max_tokens: 512
+    timeout_seconds: 60
+    max_retries: 3
+generation:
+  sample_size: 300
+  seed: 42
+  concurrency: 4
+  natural_language: "以大二学生为主，整体满意度偏高但保留个体差异，主观题简短真实"
+  persona:
+    description: "虚构合成画像，非真实受访者"
+    attributes: {grade: "大二", major: "金融科技"}
+  synthetic_label: true
+statistics:
+  dimensions: [satisfaction, usability]
+  methods: [descriptive, alpha, omega, citc, kmo, bartlett, correlation, efa]
+  efa: {n_factors: 2, rotation: varimax, extraction: minres}
+export:
+  formats: [xlsx, csv, json, html]
+  output_dir: exports
+submission:
+  authorized_test_submit: false   # default off; requires explicit authorization + dry-run
+  dry_run: true

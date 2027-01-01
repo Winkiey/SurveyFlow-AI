@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "surveyflow-ai"
+version = "0.1.0"
+description = "Open-source LLM survey simulation / authorized testing / statistics platform (synthetic data, clearly labelled)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.9",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "cryptography>=42",
+    "httpx>=0.27",
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "scipy>=1.14",
+    "openpyxl>=3.1",
+    "python-multipart>=0.0.9",
+    "pyyaml>=6.0",
+    "beautifulsoup4>=4.12",
+    "lxml>=5.3",
+    "xlsxwriter>=3.2",
+]
+
+[project.optional-dependencies]
+stats = ["pingouin>=0.5", "factor-analyzer>=0.5", "statsmodels>=0.14"]
+browser = ["playwright>=1.45"]
+mcp = ["mcp>=1.0"]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.7",
+    "mypy>=1.13",
+]
+
+[project.scripts]
+surveyflow = "cli.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["surveyflow", "backend", "cli", "mcp_server"]
+
+[tool.uv]
+# uv is the canonical package manager; this environment used pip+venv
+# instead (uv not on PATH), so `uv sync` remains UNVERIFIED here.
+dev-dependencies = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.7", "mypy>=1.13"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict_optional = true
+warn_return_any = true
+ignore_missing_imports = true

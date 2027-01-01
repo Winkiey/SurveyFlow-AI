@@ -1,0 +1,430 @@
+{
+  "survey": {
+    "id": "demo-survey-001",
+    "title": "大学生学习平台满意度调查（合成测试示例）",
+    "description": "示例问卷：含单选/多选/李克特/矩阵/主观/跳题。仅用于合成测试样本生成演示，非真实调研。",
+    "sections": [
+      {
+        "id": "s1",
+        "title": "基本信息",
+        "question_ids": [
+          "q1",
+          "q2",
+          "q3"
+        ]
+      },
+      {
+        "id": "s2",
+        "title": "满意度量表",
+        "question_ids": [
+          "q4",
+          "q5",
+          "q6",
+          "q7"
+        ]
+      },
+      {
+        "id": "s3",
+        "title": "开放反馈",
+        "question_ids": [
+          "q8",
+          "q9"
+        ]
+      }
+    ],
+    "questions": [
+      {
+        "id": "q1",
+        "source_id": "1",
+        "index": 1,
+        "type": "single_choice",
+        "title": "你的年级是？",
+        "required": true,
+        "options": [
+          {
+            "id": "q1_o1",
+            "text": "大一",
+            "value": 1
+          },
+          {
+            "id": "q1_o2",
+            "text": "大二",
+            "value": 2
+          },
+          {
+            "id": "q1_o3",
+            "text": "大三",
+            "value": 3
+          },
+          {
+            "id": "q1_o4",
+            "text": "大四及以上",
+            "value": 4
+          }
+        ],
+        "rows": [],
+        "columns": [],
+        "scale_min": null,
+        "scale_max": null,
+        "dimension_ids": [],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {}
+      },
+      {
+        "id": "q2",
+        "source_id": "2",
+        "index": 2,
+        "type": "multiple_choice",
+        "title": "你常用的学习工具包括？（可多选）",
+        "required": true,
+        "options": [
+          {
+            "id": "q2_o1",
+            "text": "学习通",
+            "value": 1
+          },
+          {
+            "id": "q2_o2",
+            "text": "B站",
+            "value": 2
+          },
+          {
+            "id": "q2_o3",
+            "text": "图书馆系统",
+            "value": 3
+          },
+          {
+            "id": "q2_o4",
+            "text": "AI助手",
+            "value": 4
+          },
+          {
+            "id": "q2_o5",
+            "text": "其他",
+            "value": 5
+          }
+        ],
+        "rows": [],
+        "columns": [],
+        "scale_min": null,
+        "scale_max": null,
+        "dimension_ids": [],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {
+          "min_select": 1,
+          "max_select": 3
+        }
+      },
+      {
+        "id": "q3",
+        "source_id": "3",
+        "index": 3,
+        "type": "single_choice",
+        "title": "你是否使用过本校学习平台？",
+        "required": true,
+        "options": [
+          {
+            "id": "q3_o1",
+            "text": "使用过",
+            "value": 1
+          },
+          {
+            "id": "q3_o2",
+            "text": "从未使用",
+            "value": 0
+          }
+        ],
+        "rows": [],
+        "columns": [],
+        "scale_min": null,
+        "scale_max": null,
+        "dimension_ids": [],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [
+          {
+            "condition": {
+              "question_id": "q3",
+              "operator": "equals",
+              "value": 0
+            },
+            "action": "skip_to",
+            "target_question_id": "q8"
+          }
+        ],
+        "metadata": {}
+      },
+      {
+        "id": "q4",
+        "source_id": "4",
+        "index": 4,
+        "type": "likert",
+        "title": "我对学习平台整体感到满意",
+        "required": true,
+        "options": [
+          {
+            "id": "q4_o1",
+            "text": "非常不同意",
+            "value": 1
+          },
+          {
+            "id": "q4_o2",
+            "text": "不同意",
+            "value": 2
+          },
+          {
+            "id": "q4_o3",
+            "text": "一般",
+            "value": 3
+          },
+          {
+            "id": "q4_o4",
+            "text": "同意",
+            "value": 4
+          },
+          {
+            "id": "q4_o5",
+            "text": "非常同意",
+            "value": 5
+          }
+        ],
+        "rows": [],
+        "columns": [],
+        "scale_min": 1,
+        "scale_max": 5,
+        "dimension_ids": [
+          "satisfaction"
+        ],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {}
+      },
+      {
+        "id": "q5",
+        "source_id": "5",
+        "index": 5,
+        "type": "likert",
+        "title": "学习平台经常出现卡顿，影响我的使用",
+        "required": true,
+        "options": [
+          {
+            "id": "q5_o1",
+            "text": "非常不同意",
+            "value": 1
+          },
+          {
+            "id": "q5_o2",
+            "text": "不同意",
+            "value": 2
+          },
+          {
+            "id": "q5_o3",
+            "text": "一般",
+            "value": 3
+          },
+          {
+            "id": "q5_o4",
+            "text": "同意",
+            "value": 4
+          },
+          {
+            "id": "q5_o5",
+            "text": "非常同意",
+            "value": 5
+          }
+        ],
+        "rows": [],
+        "columns": [],
+        "scale_min": 1,
+        "scale_max": 5,
+        "dimension_ids": [
+          "usability"
+        ],
+        "reverse_scored": true,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {}
+      },
+      {
+        "id": "q6",
+        "source_id": "6",
+        "index": 6,
+        "type": "likert",
+        "title": "学习平台操作简单，容易上手",
+        "required": true,
+        "options": [
+          {
+            "id": "q6_o1",
+            "text": "非常不同意",
+            "value": 1
+          },
+          {
+            "id": "q6_o2",
+            "text": "不同意",
+            "value": 2
+          },
+          {
+            "id": "q6_o3",
+            "text": "一般",
+            "value": 3
+          },
+          {
+            "id": "q6_o4",
+            "text": "同意",
+            "value": 4
+          },
+          {
+            "id": "q6_o5",
+            "text": "非常同意",
+            "value": 5
+          }
+        ],
+        "rows": [],
+        "columns": [],
+        "scale_min": 1,
+        "scale_max": 5,
+        "dimension_ids": [
+          "usability"
+        ],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {}
+      },
+      {
+        "id": "q7",
+        "source_id": "7",
+        "index": 7,
+        "type": "matrix_single",
+        "title": "请评价以下方面",
+        "required": true,
+        "options": [],
+        "rows": [
+          {
+            "id": "q7_r1",
+            "text": "课程资源丰富度",
+            "dimension_ids": [
+              "satisfaction"
+            ]
+          },
+          {
+            "id": "q7_r2",
+            "text": "作业提交便利性",
+            "dimension_ids": [
+              "usability"
+            ]
+          },
+          {
+            "id": "q7_r3",
+            "text": "师生互动效果",
+            "dimension_ids": [
+              "satisfaction"
+            ]
+          }
+        ],
+        "columns": [
+          {
+            "id": "q7_c1",
+            "text": "很差",
+            "value": 1
+          },
+          {
+            "id": "q7_c2",
+            "text": "较差",
+            "value": 2
+          },
+          {
+            "id": "q7_c3",
+            "text": "一般",
+            "value": 3
+          },
+          {
+            "id": "q7_c4",
+            "text": "较好",
+            "value": 4
+          },
+          {
+            "id": "q7_c5",
+            "text": "很好",
+            "value": 5
+          }
+        ],
+        "scale_min": 1,
+        "scale_max": 5,
+        "dimension_ids": [],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {}
+      },
+      {
+        "id": "q8",
+        "source_id": "8",
+        "index": 8,
+        "type": "text_short",
+        "title": "你对学习平台最满意的一点是什么？",
+        "required": false,
+        "options": [],
+        "rows": [],
+        "columns": [],
+        "scale_min": null,
+        "scale_max": null,
+        "dimension_ids": [],
+        "reverse_scored": false,
+        "visibility_conditions": [],
+        "skip_logic": [],
+        "metadata": {
+          "max_length": 200
+        }
+      },
+      {
+        "id": "q9",
+        "source_id": "9",
+        "index": 9,
+        "type": "text_long",
+        "title": "请提出一条改进建议",
+        "required": false,
+        "options": [],
+        "rows": [],
+        "columns": [],
+        "scale_min": null,
+        "scale_max": null,
+        "dimension_ids": [],
+        "reverse_scored": false,
+        "visibility_conditions": [
+          {
+            "question_id": "q3",
+            "operator": "equals",
+            "value": 1
+          }
+        ],
+        "skip_logic": [],
+        "metadata": {
+          "max_length": 500
+        }
+      }
+    ],
+    "dimensions": [
+      {
+        "id": "satisfaction",
+        "name": "满意度",
+        "question_ids": [
+          "q4"
+        ]
+      },
+      {
+        "id": "usability",
+        "name": "易用性",
+        "question_ids": [
+          "q5",
+          "q6"
+        ]
+      }
+    ]
+  }
+}

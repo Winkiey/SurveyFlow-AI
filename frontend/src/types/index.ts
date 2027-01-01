@@ -1,0 +1,14 @@
+export type QuestionType = 'single_choice'|'multiple_choice'|'true_false'|'dropdown'|'text_short'|'text_long'|'number'|'essay'|'likert'|'likert7'|'rating_scale'|'matrix_single'|'matrix_multiple'|'matrix_likert'|'rating'|'ranking'|'slider'|'date'|'page_break';
+export const QUESTION_TYPE_LABELS: Record<string,{zh:string;en:string}> = {
+  single_choice:{zh:'单选题',en:'Single choice'}, multiple_choice:{zh:'多选题',en:'Multiple choice'}, true_false:{zh:'判断题',en:'True/False'}, dropdown:{zh:'下拉题',en:'Dropdown'}, text_short:{zh:'短文本',en:'Short text'}, text_long:{zh:'长文本',en:'Long text'}, number:{zh:'数值题',en:'Number'}, essay:{zh:'论述题',en:'Essay'}, likert:{zh:'李克特量表(5级)',en:'Likert 5'}, likert7:{zh:'李克特量表(7级)',en:'Likert 7'}, rating_scale:{zh:'评分量表',en:'Rating scale'}, matrix_single:{zh:'矩阵单选',en:'Matrix single'}, matrix_multiple:{zh:'矩阵多选',en:'Matrix multiple'}, matrix_likert:{zh:'矩阵量表',en:'Matrix Likert'}, rating:{zh:'评分题',en:'Rating'}, ranking:{zh:'排序题',en:'Ranking'}, slider:{zh:'滑杆题',en:'Slider'}, date:{zh:'日期题',en:'Date'}, page_break:{zh:'分页符',en:'Page break'},
+};
+export interface SurveyOption { id: string; text: string; value?: string|number }
+export interface Question { id: string; type: QuestionType|string; title: string; required?: boolean; options?: SurveyOption[]; scale_min?: number; scale_max?: number; dimension_ids?: string[]; reverse_scored?: boolean; parse_status?: string }
+export interface Dimension { id: string; name: string; question_ids: string[] }
+export interface Survey { id: string; title: string; description?: string; questions: Question[]; dimensions?: Dimension[]; created_at?: string; updated_at?: string; version?: number; source_type?: string }
+export type TaskStatus = 'DRAFT'|'PENDING'|'PARSING'|'VALIDATING'|'READY'|'RUNNING'|'PAUSED'|'ANALYZING'|'EXPORTING'|'COMPLETED'|'FAILED'|'CANCELLED';
+export interface Task { id: string; name: string; status: TaskStatus|string; sample_count: number; completed_count: number; failed_count: number; progress: number; cost_usd?: number; total_tokens?: number; created_at?: string; config?: Record<string,unknown>; survey_id?: string; model_id?: string; started_at?: string; eta_seconds?: number; call_count?: number }
+export interface ModelConfig { id: string; name: string; provider: string; base_url?: string; model: string; api_key_masked?: string; is_default?: boolean; temperature?: number; max_tokens?: number; capabilities?: string[]; status?: string }
+export interface Sample { id: string; task_id?: string; index?: number; answers?: Record<string,unknown>; source?: string; synthetic?: boolean; created_at?: string; status?: string; [k:string]: unknown }
+export interface Dataset { id: string; name: string; row_count?: number; column_count?: number; columns?: string[]; created_at?: string; source?: string }
+export type AnyRecord = Record<string, any>;

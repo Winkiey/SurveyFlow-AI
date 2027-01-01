@@ -1,0 +1,899 @@
+"""SurveyFlow AI 统计模块（自研实现，可独立验证）。
+
+硬边界
+------
+* 只读输入数据，绝不反向修改/篡改原始记录以满足信效度指标；
+* 所有数值由确定性公式计算，LLM 不参与生成统计数值；
+* 合成/真实来源在 ``analyze_dataset`` 的 ``source_summary`` 中明确区分。
+
+错误处理约定（二选一，本模块统一采用此约定）
+--------------------------------------------
+* 低层纯函数（``cronbach_alpha`` / ``standardized_alpha`` /
+  ``mcdonalds_omega`` / ``citc`` / ``alpha_if_item_deleted``）在数学上
+  不可计算时抛 ``ValueError`` 并附中文说明；
+* 高层函数（``reliability`` / ``kmo`` / ``bartlett`` / ``efa`` /
+  ``analyze_dataset``）不抛裸异常，而是返回带 ``applicable=False`` /
+  ``error`` / ``warnings`` 字段的结果 dict，说明不适用原因。
+
+缺失值策略：``missing="listwise"``（整行删除，默认用于信度/因子）或
+``missing="pairwise"``（成对删除，用于相关矩阵）。
+
+样本行两种格式均可（见 ``normalize_rows``）：
+1. 扁平 dict：``{sample_id, source, Q1: value, Q2: value, ...}``
+2. Sample dict：``{sample_id, source, answers: [{question_id, type, value}]}``
+也接受带 ``model_dump()`` 的 pydantic 对象或普通对象属性。
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+import numpy as np
+
+try:  # scipy 仅用于分布函数（p 值）；缺失时 p 值返回 None，不影响点估计
+    from scipy import stats as _sp_stats
+except Exception:  # pragma: no cover
+    _sp_stats = None
+
+__all__ = [
+    "normalize_rows",
+    "descriptive_stats",
+    "cronbach_alpha",
+    "standardized_alpha",
+    "mcdonalds_omega",
+    "citc",
+    "alpha_if_item_deleted",
+    "reverse_score",
+    "reliability",
+    "correlation_matrix",
+    "kmo",
+    "bartlett",
+    "efa",
+    "analyze_dataset",
+]
+
+_META_KEYS = {
+    "sample_id", "source", "task_id", "id", "created_at", "updated_at",
+    "metadata", "persona_id", "model", "status",
+}
+SYNTHETIC_SOURCES = {"synthetic", "synthetic_mock", "mock", "llm", "llm_generated", "simulated"}
+
+
+# --------------------------------------------------------------------------- #
+# 基础工具
+# --------------------------------------------------------------------------- #
+def _to_plain(obj: Any) -> Any:
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump()
+    if hasattr(obj, "__dict__") and not isinstance(obj, dict):
+        return vars(obj)
+    return obj
+
+
+def normalize_rows(rows: Iterable[Any] | None) -> list[dict[str, Any]]:
+    """把两种样本行格式统一成扁平 dict 列表（不修改输入）。"""
+    out: list[dict[str, Any]] = []
+    for raw in rows or []:
+        row = _to_plain(raw)
+        if not isinstance(row, dict):
+            continue
+        flat: dict[str, Any] = {}
+        for k, v in row.items():
+            if k == "answers":
+                continue
+            flat[k] = v
+        answers = row.get("answers")
+        if isinstance(answers, dict):
+            for qid, v in answers.items():
+                flat.setdefault(qid, v)
+        elif isinstance(answers, (list, tuple)):
+            for ans in answers:
+                ans = _to_plain(ans)
+                if isinstance(ans, dict) and "question_id" in ans:
+                    flat[ans["question_id"]] = ans.get("value")
+        out.append(flat)
+    return out
+
+
+def _is_missing(v: Any) -> bool:
+    return v is None or (isinstance(v, float) and math.isnan(v)) or v == ""
+
+
+def _as_float(v: Any) -> float | None:
+    if _is_missing(v) or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, (list, tuple)):  # 多选等：不参与数值统计
+        return None
+    try:
+        return float(str(v).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def infer_question_ids(rows: list[dict[str, Any]]) -> list[str]:
+    seen: list[str] = []
+    for r in rows:
+        for k in r:
+            if k not in _META_KEYS and k not in seen:
+                seen.append(k)
+    return seen
+
+
+def reverse_score(value: Any, scale_min: float = 1, scale_max: float = 5) -> float | None:
+    """反向计分：``scale_min + scale_max - value``；缺失/非数值返回 None。"""
+    v = _as_float(value)
+    if v is None:
+        return None
+    return float(scale_min) + float(scale_max) - v
+
+
+def _matrix(
+    rows: Any,
+    question_ids: Sequence[str] | None = None,
+    reverse_ids: Iterable[str] | None = None,
+    scale_min: float = 1,
+    scale_max: float = 5,
+) -> tuple[np.ndarray, list[str]]:
+    """rows（dict 列表或二维数值矩阵）-> float ndarray（缺失为 nan）。"""
+    if rows is None:
+        raise ValueError("数据为空，无法计算")
+    rows = list(rows)
+    if rows and isinstance(rows[0], (list, tuple, np.ndarray)):
+        arr = np.array(
+            [[(_as_float(v) if _as_float(v) is not None else np.nan) for v in r] for r in rows],
+            dtype=float,
+        )
+        qids = list(question_ids) if question_ids else [f"Q{i + 1}" for i in range(arr.shape[1])]
+        return arr, qids
+    flat = normalize_rows(rows)
+    qids = list(question_ids) if question_ids else infer_question_ids(flat)
+    rev = set(reverse_ids or [])
+    data = []
+    for r in flat:
+        line = []
+        for q in qids:
+            v = _as_float(r.get(q))
+            if v is not None and q in rev:
+                v = float(scale_min) + float(scale_max) - v
+            line.append(v if v is not None else np.nan)
+        data.append(line)
+    arr = np.array(data, dtype=float) if data else np.empty((0, len(qids)))
+    return arr, qids
+
+
+def _listwise(arr: np.ndarray) -> np.ndarray:
+    if arr.size == 0:
+        return arr.reshape(0, arr.shape[1] if arr.ndim == 2 else 0)
+    return arr[~np.isnan(arr).any(axis=1)]
+
+
+def _clean(x: Any) -> Any:
+    """numpy / nan / inf -> JSON 可序列化值。"""
+    if isinstance(x, dict):
+        return {k: _clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_clean(v) for v in x]
+    if isinstance(x, (np.floating, np.integer)):
+        x = x.item()
+    if isinstance(x, float) and (math.isnan(x) or math.isinf(x)):
+        return None
+    return x
+
+
+def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:
+    mask = ~np.isnan(x) & ~np.isnan(y)
+    x, y = x[mask], y[mask]
+    if len(x) < 3 or np.std(x, ddof=1) == 0 or np.std(y, ddof=1) == 0:
+        return None
+    return float(np.corrcoef(x, y)[0, 1])
+
+
+def _rankdata(a: np.ndarray) -> np.ndarray:
+    """平均秩（处理并列），等价 scipy.stats.rankdata。"""
+    order = np.argsort(a, kind="mergesort")
+    ranks = np.empty(len(a), dtype=float)
+    sorted_a = a[order]
+    i = 0
+    while i < len(a):
+        j = i
+        while j + 1 < len(a) and sorted_a[j + 1] == sorted_a[i]:
+            j += 1
+        ranks[order[i : j + 1]] = (i + j) / 2.0 + 1.0
+        i = j + 1
+    return ranks
+
+
+# --------------------------------------------------------------------------- #
+# 描述性统计
+# --------------------------------------------------------------------------- #
+def _skew_kurtosis(vals: np.ndarray) -> tuple[float | None, float | None]:
+    """样本校正 Fisher-Pearson 偏度 / 超额峰度（与 pandas/scipy bias=False 一致）。"""
+    n = len(vals)
+    if n < 3:
+        return None, None
+    m = vals.mean()
+    d = vals - m
+    m2 = float((d**2).mean())
+    if m2 == 0:
+        return 0.0, None
+    m3 = float((d**3).mean())
+    m4 = float((d**4).mean())
+    skew = math.sqrt(n * (n - 1)) / (n - 2) * (m3 / m2**1.5)
+    kurt = None
+    if n >= 4:
+        kurt = ((n - 1) / ((n - 2) * (n - 3))) * ((n + 1) * (m4 / m2**2 - 3) + 6)
+    return float(skew), (float(kurt) if kurt is not None else None)
+
+
+def descriptive_stats(
+    rows: Any, question_ids: Sequence[str] | None = None
+) -> dict[str, Any]:
+    """逐题描述性统计。
+
+    返回 ``{question_id: {n, valid, missing, missing_rate, mean, median,
+    mode, std, var, min, max, skew, kurtosis, frequencies}}``。
+    std/var 为样本估计（ddof=1）；非数值题数值字段为 None，
+    ``frequencies`` 给出各选项计数与占比。
+    """
+    flat = normalize_rows(rows) if not (
+        rows and isinstance(list(rows)[0] if not isinstance(rows, list) else rows[0], (list, tuple))
+    ) else None
+    if flat is None:  # 二维矩阵输入
+        arr, qids = _matrix(rows, question_ids)
+        flat = [
+            {q: (None if np.isnan(arr[i, j]) else float(arr[i, j])) for j, q in enumerate(qids)}
+            for i in range(arr.shape[0])
+        ]
+    qids = list(question_ids) if question_ids else infer_question_ids(flat)
+    result: dict[str, Any] = {}
+    for q in qids:
+        raw_vals = [r.get(q) for r in flat]
+        valid_raw = [v for v in raw_vals if not _is_missing(v)]
+        nums = [f for f in (_as_float(v) for v in valid_raw) if f is not None]
+        n = len(flat)
+        valid = len(valid_raw)
+        freq_counter: Counter[str] = Counter()
+        for v in valid_raw:
+            if isinstance(v, (list, tuple)):
+                for item in v:
+                    freq_counter[str(item)] += 1
+            else:
+                freq_counter[str(v)] += 1
+        frequencies = {
+            k: {"count": c, "proportion": (c / valid if valid else None)}
+            for k, c in sorted(freq_counter.items(), key=lambda kv: -kv[1])
+        }
+        entry: dict[str, Any] = {
+            "n": n,
+            "valid": valid,
+            "missing": n - valid,
+            "missing_rate": ((n - valid) / n if n else None),
+            "frequencies": frequencies,
+            "mean": None, "median": None, "mode": None, "std": None,
+            "var": None, "min": None, "max": None, "skew": None, "kurtosis": None,
+        }
+        if nums:
+            a = np.array(nums, dtype=float)
+            skew, kurt = _skew_kurtosis(a)
+            mode_val = Counter(nums).most_common(1)[0][0]
+            entry.update(
+                mean=float(a.mean()),
+                median=float(np.median(a)),
+                mode=float(mode_val),
+                std=float(a.std(ddof=1)) if len(a) > 1 else 0.0,
+                var=float(a.var(ddof=1)) if len(a) > 1 else 0.0,
+                min=float(a.min()),
+                max=float(a.max()),
+                skew=skew,
+                kurtosis=kurt,
+            )
+        elif valid_raw:
+            entry["mode"] = Counter(str(v) for v in valid_raw).most_common(1)[0][0]
+        result[q] = _clean(entry)
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# 信度：alpha / omega / CITC / 删题 alpha
+# --------------------------------------------------------------------------- #
+def _prepare(data: Any, question_ids=None, reverse_ids=None,
+             scale_min=1, scale_max=5) -> tuple[np.ndarray, list[str]]:
+    arr, qids = _matrix(data, question_ids, reverse_ids, scale_min, scale_max)
+    return _listwise(arr), qids
+
+
+def cronbach_alpha(data: Any, question_ids: Sequence[str] | None = None) -> float:
+    """Cronbach's alpha，标准公式 k/(k-1)*(1-Σσ²_i/σ²_total)，样本方差 ddof=1。
+
+    ``data`` 为 respondents×items 二维矩阵（或样本行 + question_ids）。
+    缺失 listwise 删除。题数<2、样本<2 或总分方差为 0 时抛 ValueError（中文）。
+    """
+    arr, _ = _prepare(data, question_ids)
+    n, k = arr.shape
+    if k < 2:
+        raise ValueError("Cronbach's alpha 至少需要 2 道题")
+    if n < 2:
+        raise ValueError("有效样本量不足 2，无法计算 Cronbach's alpha")
+    item_vars = arr.var(axis=0, ddof=1)
+    total_var = arr.sum(axis=1).var(ddof=1)
+    if total_var == 0:
+        raise ValueError("总分方差为 0（所有受访者总分相同），alpha 不可计算")
+    return float(k / (k - 1) * (1.0 - item_vars.sum() / total_var))
+
+
+def standardized_alpha(data: Any, question_ids: Sequence[str] | None = None) -> float:
+    """标准化 alpha：k*r̄/(1+(k-1)r̄)，r̄ 为题间相关均值。"""
+    arr, _ = _prepare(data, question_ids)
+    n, k = arr.shape
+    if k < 2:
+        raise ValueError("标准化 alpha 至少需要 2 道题")
+    if n < 3:
+        raise ValueError("有效样本量不足 3，无法计算标准化 alpha")
+    if np.any(arr.std(axis=0, ddof=1) == 0):
+        raise ValueError("存在零方差题项，题间相关不可计算，标准化 alpha 不可计算")
+    corr = np.corrcoef(arr, rowvar=False)
+    off = corr[np.triu_indices(k, 1)]
+    rbar = float(off.mean())
+    denom = 1.0 + (k - 1) * rbar
+    if denom == 0:
+        raise ValueError("题间平均相关导致分母为 0，标准化 alpha 不可计算")
+    return float(k * rbar / denom)
+
+
+def mcdonalds_omega(data: Any, question_ids: Sequence[str] | None = None) -> float:
+    """McDonald's omega（单因子近似）。
+
+    方法：对题间相关矩阵做主成分提取，取第一主成分载荷 λ_i
+    （λ = √特征值 × 特征向量，符号统一为载荷和为正，|λ| 截断至 1），
+    再按 ω = (Σλ)² / ((Σλ)² + Σ(1-λ²)) 计算。
+    注：这是单因子/主成分近似，不等同于 CFA 估计的 omega_total，
+    报告时须注明方法。
+    """
+    arr, _ = _prepare(data, question_ids)
+    n, k = arr.shape
+    if k < 2:
+        raise ValueError("McDonald's omega 至少需要 2 道题")
+    if n < 3:
+        raise ValueError("有效样本量不足 3，无法计算 McDonald's omega")
+    if np.any(arr.std(axis=0, ddof=1) == 0):
+        raise ValueError("存在零方差题项，omega 不可计算")
+    corr = np.corrcoef(arr, rowvar=False)
+    eigvals, eigvecs = np.linalg.eigh(corr)
+    idx = int(np.argmax(eigvals))
+    loadings = math.sqrt(max(float(eigvals[idx]), 0.0)) * eigvecs[:, idx]
+    if loadings.sum() < 0:
+        loadings = -loadings
+    loadings = np.clip(loadings, -1.0, 1.0)
+    s = float(loadings.sum())
+    return float(s**2 / (s**2 + float(np.sum(1.0 - loadings**2))))
+
+
+def citc(data: Any, question_ids: Sequence[str] | None = None) -> list[float | None]:
+    """校正题总相关（Corrected Item-Total Correlation），逐题返回列表。
+
+    每题与“其余题总分”的 Pearson 相关；不可计算（零方差等）返回 None。
+    """
+    arr, _ = _prepare(data, question_ids)
+    n, k = arr.shape
+    if k < 2:
+        raise ValueError("CITC 至少需要 2 道题")
+    if n < 3:
+        raise ValueError("有效样本量不足 3，无法计算 CITC")
+    total = arr.sum(axis=1)
+    return [_pearson(arr[:, j], total - arr[:, j]) for j in range(k)]
+
+
+def alpha_if_item_deleted(
+    data: Any, question_ids: Sequence[str] | None = None
+) -> list[float | None]:
+    """逐题删除后的 alpha 列表；剩余题数<2 或不可计算时对应项为 None。"""
+    arr, _ = _prepare(data, question_ids)
+    n, k = arr.shape
+    if k < 2:
+        raise ValueError("删题 alpha 至少需要 2 道题")
+    out: list[float | None] = []
+    for j in range(k):
+        rest = np.delete(arr, j, axis=1)
+        if rest.shape[1] < 2:
+            out.append(None)
+            continue
+        try:
+            out.append(cronbach_alpha(rest.tolist()))
+        except ValueError:
+            out.append(None)
+    return out
+
+
+def _interpret_alpha(alpha: float | None) -> str:
+    if alpha is None:
+        return "不可计算：请查看 warnings/error 说明适用条件。"
+    if alpha < 0:
+        return "alpha 为负，题项间平均相关为负，可能存在未反向计分的反向题或维度混杂。"
+    if alpha < 0.6:
+        return "内部一致性不足（<0.60），量表需修订。"
+    if alpha < 0.7:
+        return "内部一致性偏低（0.60–0.70），探索性研究可勉强接受，建议修订。"
+    if alpha < 0.8:
+        return "内部一致性可接受（0.70–0.80）。"
+    if alpha < 0.9:
+        return "内部一致性良好（0.80–0.90）。"
+    return "内部一致性很高（≥0.90），注意题项可能冗余。"
+
+
+def reliability(
+    rows: Any,
+    question_ids: Sequence[str],
+    reverse_ids: Iterable[str] | None = None,
+    scale_min: float = 1,
+    scale_max: float = 5,
+    dimensions: Any = None,
+    missing: str = "listwise",
+) -> dict[str, Any]:
+    """信度分析汇总（不抛裸异常；不适用时 applicable=False 并说明）。
+
+    dimensions 可为 ``[{id, name, question_ids}]`` 或 ``{名称: [题号]}``。
+    返回 alpha / standardized_alpha / mcdonalds_omega / citc /
+    alpha_if_deleted / per_dimension / interpretation / warnings 等。
+    """
+    qids = list(question_ids or [])
+    rev = list(reverse_ids or [])
+    warnings: list[str] = []
+    result: dict[str, Any] = {
+        "applicable": True,
+        "question_ids": qids,
+        "reverse_ids": rev,
+        "scale_min": scale_min,
+        "scale_max": scale_max,
+        "missing_strategy": missing,
+        "k": len(qids),
+        "n": 0,
+        "alpha": None,
+        "standardized_alpha": None,
+        "mcdonalds_omega": None,
+        "omega_method": "单因子主成分载荷近似（非 CFA omega_total）",
+        "citc": {},
+        "alpha_if_deleted": {},
+        "per_dimension": {},
+        "warnings": warnings,
+        "interpretation": "",
+        "error": None,
+    }
+    if len(qids) < 2:
+        result.update(applicable=False, error="信度分析至少需要 2 道题，当前题数不足。")
+        result["interpretation"] = _interpret_alpha(None)
+        return result
+    arr, _ = _matrix(rows, qids, rev, scale_min, scale_max)
+    clean = _listwise(arr)
+    n = int(clean.shape[0])
+    result["n"] = n
+    result["n_total"] = int(arr.shape[0])
+    if n < 2:
+        result.update(applicable=False, error=f"listwise 删除缺失后有效样本量为 {n}，不足以计算信度。")
+        result["interpretation"] = _interpret_alpha(None)
+        return result
+    if n < 30:
+        warnings.append(f"有效样本量 n={n} 较小（<30），alpha 估计不稳定，仅供参考。")
+    if n <= len(qids):
+        warnings.append("样本量不大于题数，相关矩阵可能奇异，结果不可靠。")
+    zero_var = [qids[j] for j in range(len(qids)) if clean[:, j].std(ddof=1) == 0]
+    if zero_var:
+        warnings.append(f"以下题项零方差（所有人同分）：{', '.join(zero_var)}，相关类指标受影响。")
+    data = clean.tolist()
+    for name, fn in (
+        ("alpha", cronbach_alpha),
+        ("standardized_alpha", standardized_alpha),
+        ("mcdonalds_omega", mcdonalds_omega),
+    ):
+        try:
+            result[name] = fn(data)
+        except ValueError as exc:
+            warnings.append(f"{name} 不可计算：{exc}")
+    try:
+        result["citc"] = dict(zip(qids, citc(data), strict=False))
+        low = [q for q, v in result["citc"].items() if v is not None and v < 0.3]
+        if low:
+            warnings.append(f"以下题项 CITC<0.30，与总分一致性弱：{', '.join(low)}。")
+    except ValueError as exc:
+        warnings.append(f"CITC 不可计算：{exc}")
+    try:
+        result["alpha_if_deleted"] = dict(zip(qids, alpha_if_item_deleted(data), strict=False))
+    except ValueError as exc:
+        warnings.append(f"删题 alpha 不可计算：{exc}")
+    if result["alpha"] is None:
+        result["applicable"] = False
+        result["error"] = "alpha 不可计算，详见 warnings。"
+    result["interpretation"] = _interpret_alpha(result["alpha"])
+
+    # 分维度
+    dim_map: dict[str, list[str]] = {}
+    if isinstance(dimensions, dict):
+        dim_map = {str(k): list(v) for k, v in dimensions.items()}
+    elif isinstance(dimensions, (list, tuple)):
+        for d in dimensions:
+            d = _to_plain(d)
+            if isinstance(d, dict):
+                name = str(d.get("name") or d.get("id") or "dimension")
+                dim_map[name] = list(d.get("question_ids") or [])
+    for name, dq in dim_map.items():
+        dq = [q for q in dq if q in qids] or dq
+        if len(dq) >= 2:
+            result["per_dimension"][name] = reliability(
+                rows, dq, [r for r in rev if r in dq], scale_min, scale_max
+            )
+        else:
+            result["per_dimension"][name] = {
+                "applicable": False,
+                "error": "该维度题数不足 2，无法计算信度。",
+                "question_ids": dq,
+            }
+    return _clean(result)
+
+
+# --------------------------------------------------------------------------- #
+# 相关 / KMO / Bartlett / EFA
+# --------------------------------------------------------------------------- #
+def correlation_matrix(
+    rows: Any,
+    question_ids: Sequence[str],
+    method: str = "pearson",
+    missing: str = "pairwise",
+) -> dict[str, Any]:
+    """Pearson / Spearman 相关矩阵（含成对 n 与 p 值矩阵）。"""
+    if method not in ("pearson", "spearman"):
+        raise ValueError(f"method 只能是 pearson 或 spearman，收到 {method!r}")
+    qids = list(question_ids)
+    arr, _ = _matrix(rows, qids)
+    if missing == "listwise":
+        arr = _listwise(arr)
+    k = len(qids)
+    matrix: list[list[float | None]] = [[None] * k for _ in range(k)]
+    n_matrix: list[list[int]] = [[0] * k for _ in range(k)]
+    p_matrix: list[list[float | None]] = [[None] * k for _ in range(k)]
+    for i in range(k):
+        for j in range(k):
+            mask = ~np.isnan(arr[:, i]) & ~np.isnan(arr[:, j])
+            x, y = arr[mask, i], arr[mask, j]
+            n_matrix[i][j] = int(mask.sum())
+            if i == j:
+                matrix[i][j] = 1.0 if len(x) else None
+                continue
+            if method == "spearman" and len(x) >= 3:
+                x, y = _rankdata(x), _rankdata(y)
+            r = _pearson(x, y)
+            matrix[i][j] = r
+            if r is not None and _sp_stats is not None and len(x) > 2 and abs(r) < 1:
+                t = r * math.sqrt((len(x) - 2) / (1 - r**2))
+                p_matrix[i][j] = float(2 * _sp_stats.t.sf(abs(t), len(x) - 2))
+            elif r is not None and abs(r) >= 1:
+                p_matrix[i][j] = 0.0
+    return _clean({
+        "method": method,
+        "missing_strategy": missing,
+        "question_ids": qids,
+        "matrix": matrix,
+        "n_matrix": n_matrix,
+        "p_matrix": p_matrix,
+    })
+
+
+def _corr_and_n(rows: Any, qids: list[str]) -> tuple[np.ndarray, int, list[str]]:
+    arr, _ = _matrix(rows, qids)
+    clean = _listwise(arr)
+    warnings: list[str] = []
+    if clean.shape[0] < 3:
+        raise ValueError(f"有效样本量 {clean.shape[0]} 不足 3，无法计算")
+    if np.any(clean.std(axis=0, ddof=1) == 0):
+        raise ValueError("存在零方差题项，相关矩阵不可计算")
+    corr = np.corrcoef(clean, rowvar=False)
+    if clean.shape[0] <= len(qids):
+        warnings.append("样本量不大于题数，相关矩阵可能奇异，结果仅供参考。")
+    return corr, int(clean.shape[0]), warnings
+
+
+def kmo(rows: Any, question_ids: Sequence[str]) -> dict[str, Any]:
+    """KMO 取样适切性（偏相关逆矩阵法）：overall + 逐题 MSA。"""
+    qids = list(question_ids)
+    base: dict[str, Any] = {"applicable": True, "question_ids": qids,
+                            "overall": None, "per_item": {}, "warnings": [],
+                            "interpretation": "", "error": None}
+    if len(qids) < 2:
+        base.update(applicable=False, error="KMO 至少需要 2 道题。")
+        return base
+    try:
+        corr, n, warnings = _corr_and_n(rows, qids)
+    except ValueError as exc:
+        base.update(applicable=False, error=str(exc))
+        return base
+    base["n"] = n
+    base["warnings"] = warnings
+    try:
+        inv = np.linalg.inv(corr)
+    except np.linalg.LinAlgError:
+        inv = np.linalg.pinv(corr)
+        base["warnings"].append("相关矩阵奇异，已使用伪逆近似偏相关，KMO 仅供参考。")
+    d = np.sqrt(np.abs(np.diag(inv)))
+    partial = -inv / np.outer(d, d)
+    np.fill_diagonal(partial, 0.0)
+    r2 = corr**2
+    np.fill_diagonal(r2, 0.0)
+    p2 = partial**2
+    denom = r2.sum() + p2.sum()
+    overall = float(r2.sum() / denom) if denom else None
+    base["overall"] = overall
+    for i, q in enumerate(qids):
+        di = r2[i].sum() + p2[i].sum()
+        base["per_item"][q] = float(r2[i].sum() / di) if di else None
+    if overall is None:
+        base.update(applicable=False, error="题间相关均为 0，KMO 不可计算。")
+    elif overall < 0.5:
+        base["interpretation"] = "KMO<0.50，不适合做因子分析。"
+    elif overall < 0.6:
+        base["interpretation"] = "KMO 0.50–0.60，勉强适合因子分析。"
+    elif overall < 0.7:
+        base["interpretation"] = "KMO 0.60–0.70，适合因子分析（一般）。"
+    elif overall < 0.8:
+        base["interpretation"] = "KMO 0.70–0.80，适合因子分析（较好）。"
+    else:
+        base["interpretation"] = "KMO≥0.80，非常适合因子分析。"
+    return _clean(base)
+
+
+def bartlett(rows: Any, question_ids: Sequence[str]) -> dict[str, Any]:
+    """Bartlett 球形检验：chi2 = -(n-1-(2p+5)/6)·ln|R|，df=p(p-1)/2。"""
+    qids = list(question_ids)
+    p = len(qids)
+    base: dict[str, Any] = {"applicable": True, "question_ids": qids,
+                            "chi2": None, "df": p * (p - 1) // 2, "p_value": None,
+                            "warnings": [], "interpretation": "", "error": None}
+    if p < 2:
+        base.update(applicable=False, error="Bartlett 检验至少需要 2 道题。")
+        return base
+    try:
+        corr, n, warnings = _corr_and_n(rows, qids)
+    except ValueError as exc:
+        base.update(applicable=False, error=str(exc))
+        return base
+    base["n"] = n
+    base["warnings"] = warnings
+    det = float(np.linalg.det(corr))
+    base["determinant"] = det
+    if det <= 0:
+        base.update(applicable=False,
+                    error="相关矩阵行列式 ≤0（奇异或样本量不足），Bartlett 检验不可计算。")
+        return _clean(base)
+    chi2 = -(n - 1 - (2 * p + 5) / 6.0) * math.log(det)
+    base["chi2"] = float(chi2)
+    if _sp_stats is not None:
+        base["p_value"] = float(_sp_stats.chi2.sf(chi2, base["df"]))
+    pv = base["p_value"]
+    base["interpretation"] = (
+        "p<0.05，拒绝单位矩阵假设，题间存在相关，适合因子分析。"
+        if pv is not None and pv < 0.05
+        else "p≥0.05，未拒绝单位矩阵假设，不适合因子分析。"
+        if pv is not None else "无 scipy，p 值不可用，请结合 chi2/df 判断。"
+    )
+    return _clean(base)
+
+
+def _varimax(loadings: np.ndarray, gamma: float = 1.0, q: int = 100,
+             tol: float = 1e-6) -> np.ndarray:
+    p, k = loadings.shape
+    if k < 2:
+        return loadings
+    rotation = np.eye(k)
+    d_old = 0.0
+    for _ in range(q):
+        lam = loadings @ rotation
+        u, s, vh = np.linalg.svd(
+            loadings.T @ (lam**3 - (gamma / p) * lam @ np.diag(np.diag(lam.T @ lam)))
+        )
+        rotation = u @ vh
+        d = float(s.sum())
+        if d_old and d / d_old < 1 + tol:
+            break
+        d_old = d
+    return loadings @ rotation
+
+
+def efa(
+    rows: Any,
+    question_ids: Sequence[str],
+    n_factors: int | None = None,
+    rotation: str = "varimax",
+) -> dict[str, Any]:
+    """探索性因子分析：主成分提取 + varimax 旋转（注明方法）。
+
+    n_factors 为 None 时按 Kaiser 准则（特征值>1，至少 1 个）。
+    返回 loadings（题->各因子载荷）/ communalities /
+    explained_variance / eigenvalues（碎石图数据）等。
+    """
+    qids = list(question_ids)
+    base: dict[str, Any] = {
+        "applicable": True, "question_ids": qids,
+        "method": "主成分提取（PCA）+ varimax 旋转",
+        "rotation": rotation, "n_factors": None, "loadings": {},
+        "communalities": {}, "explained_variance": [],
+        "cumulative_variance": [], "eigenvalues": [],
+        "warnings": [], "error": None,
+    }
+    if len(qids) < 3:
+        base.update(applicable=False, error="EFA 至少需要 3 道题。")
+        return base
+    try:
+        corr, n, warnings = _corr_and_n(rows, qids)
+    except ValueError as exc:
+        base.update(applicable=False, error=str(exc))
+        return base
+    base["n"] = n
+    base["warnings"] = warnings
+    eigvals, eigvecs = np.linalg.eigh(corr)
+    order = np.argsort(eigvals)[::-1]
+    eigvals = np.maximum(eigvals[order], 0.0)
+    eigvecs = eigvecs[:, order]
+    base["eigenvalues"] = [float(v) for v in eigvals]
+    if n_factors is None:
+        n_factors = max(1, int(np.sum(eigvals > 1.0)))
+    n_factors = int(min(max(n_factors, 1), len(qids)))
+    base["n_factors"] = n_factors
+    loadings = eigvecs[:, :n_factors] * np.sqrt(eigvals[:n_factors])
+    if rotation == "varimax" and n_factors > 1:
+        loadings = _varimax(loadings)
+    # 符号规范：每因子最大绝对载荷为正
+    for j in range(n_factors):
+        col = loadings[:, j]
+        if col[np.argmax(np.abs(col))] < 0:
+            loadings[:, j] = -col
+    # 按解释方差降序排列因子
+    ss = (loadings**2).sum(axis=0)
+    order_f = np.argsort(ss)[::-1]
+    loadings = loadings[:, order_f]
+    ss = ss[order_f]
+    explained = ss / len(qids)
+    base["loadings"] = {q: [float(v) for v in loadings[i]] for i, q in enumerate(qids)}
+    base["communalities"] = {
+        q: float((loadings[i] ** 2).sum()) for i, q in enumerate(qids)
+    }
+    base["explained_variance"] = [float(v) for v in explained]
+    base["cumulative_variance"] = [float(v) for v in np.cumsum(explained)]
+    base["factor_names"] = [f"F{j + 1}" for j in range(n_factors)]
+    return _clean(base)
+
+
+# --------------------------------------------------------------------------- #
+# 数据质量 + 汇总分析
+# --------------------------------------------------------------------------- #
+def _data_quality(flat: list[dict[str, Any]], qids: list[str]) -> dict[str, Any]:
+    n = len(flat)
+    ids = [str(r.get("sample_id")) for r in flat if r.get("sample_id") is not None]
+    dup_ids = [k for k, c in Counter(ids).items() if c > 1]
+    signatures = [
+        tuple(str(r.get(q)) for q in qids) for r in flat
+    ]
+    dup_rows = sum(c - 1 for c in Counter(signatures).values() if c > 1)
+    missing_per_q = {
+        q: sum(1 for r in flat if _is_missing(r.get(q))) for q in qids
+    }
+    straightline = 0
+    outliers: dict[str, int] = {}
+    for r in flat:
+        nums = [_as_float(r.get(q)) for q in qids]
+        present = [v for v in nums if v is not None]
+        if len(present) >= 3 and len(set(present)) == 1:
+            straightline += 1
+    for q in qids:
+        vals = np.array(
+            [v for v in (_as_float(r.get(q)) for r in flat) if v is not None], dtype=float
+        )
+        if len(vals) >= 4:
+            q1, q3 = np.percentile(vals, [25, 75])
+            iqr = q3 - q1
+            if iqr > 0:
+                outliers[q] = int(np.sum((vals < q1 - 1.5 * iqr) | (vals > q3 + 1.5 * iqr)))
+            else:
+                outliers[q] = 0
+    sources = Counter(str(r.get("source") or "unknown") for r in flat)
+    synthetic = sum(c for s, c in sources.items() if s.lower() in SYNTHETIC_SOURCES)
+    return {
+        "n": n,
+        "duplicate_sample_ids": dup_ids,
+        "duplicate_answer_rows": int(dup_rows),
+        "missing_per_question": missing_per_q,
+        "missing_rate_overall": (
+            sum(missing_per_q.values()) / (n * len(qids)) if n and qids else None
+        ),
+        "straightline_count": int(straightline),
+        "outlier_count_per_question_iqr": outliers,
+        "source_counts": dict(sources),
+        "synthetic_count": int(synthetic),
+        "real_or_unknown_count": int(n - synthetic),
+        "note": "数据质量仅标记不删除：原始记录完整保留，未做任何反向篡改。",
+    }
+
+
+def analyze_dataset(rows: Any, config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """按 config 开关汇总分析。config 示例::
+
+        {
+          "question_ids": ["Q1", ...],          # 缺省自动推断/由 survey 推导
+          "survey": {...},                       # 可选，推导题号/反向题/维度
+          "descriptive": True, "reliability": True, "correlation": True,
+          "kmo": True, "bartlett": True, "efa": True,
+          "reverse_ids": [...], "scale_min": 1, "scale_max": 5,
+          "dimensions": [...], "n_factors": None,
+          "correlation_method": "pearson", "missing_strategy": "listwise",
+        }
+
+    每个子分析独立容错：失败时该键为 ``{applicable: False, error: ...}``。
+    """
+    cfg = dict(config or {})
+    flat = normalize_rows(rows)
+    survey = cfg.get("survey") or {}
+    qids = list(cfg.get("question_ids") or [])
+    reverse_ids = list(cfg.get("reverse_ids") or [])
+    dimensions = cfg.get("dimensions")
+    scale_min = cfg.get("scale_min", 1)
+    scale_max = cfg.get("scale_max", 5)
+    if survey:
+        questions = survey.get("questions") or []
+        if not qids:
+            qids = [q["id"] for q in questions if isinstance(q, dict) and q.get("id")]
+        if not reverse_ids:
+            reverse_ids = [q["id"] for q in questions
+                           if isinstance(q, dict) and q.get("reverse_scored")]
+        if dimensions is None:
+            dimensions = survey.get("dimensions")
+        for q in questions:
+            if isinstance(q, dict) and q.get("scale_min") is not None:
+                scale_min = q["scale_min"]
+                scale_max = q.get("scale_max", scale_max)
+                break
+    if not qids:
+        qids = infer_question_ids(flat)
+    # 只保留数据中实际出现的题（survey 题号与数据不一致时以数据为准并注明）
+    present = [q for q in qids if any(q in r for r in flat)] or qids
+
+    def _on(key: str, default: bool = True) -> bool:
+        v = cfg.get(key, default)
+        return bool(v) if not isinstance(v, dict) else bool(v.get("enabled", True))
+
+    result: dict[str, Any] = {
+        "question_ids": present,
+        "n": len(flat),
+        "synthetic_data_notice": (
+            "本数据集包含合成（模拟）样本时，统计结果仅反映模拟生成机制，"
+            "不得冒充真实受访者数据；来源构成见 data_quality.source_counts。"
+        ),
+        "data_quality": _data_quality(flat, present),
+    }
+    rel_cfg = cfg.get("reliability") if isinstance(cfg.get("reliability"), dict) else {}
+    steps = [
+        ("descriptive", lambda: descriptive_stats(flat, present)),
+        ("reliability", lambda: reliability(
+            flat, rel_cfg.get("question_ids", present),
+            rel_cfg.get("reverse_ids", reverse_ids),
+            rel_cfg.get("scale_min", scale_min),
+            rel_cfg.get("scale_max", scale_max),
+            rel_cfg.get("dimensions", dimensions),
+            cfg.get("missing_strategy", "listwise"),
+        )),
+        ("correlation", lambda: correlation_matrix(
+            flat, present, cfg.get("correlation_method", "pearson"),
+            "pairwise" if cfg.get("missing_strategy") == "pairwise" else "listwise",
+        )),
+        ("kmo", lambda: kmo(flat, present)),
+        ("bartlett", lambda: bartlett(flat, present)),
+        ("efa", lambda: efa(flat, present, cfg.get("n_factors"))),
+    ]
+    for key, fn in steps:
+        if not _on(key):
+            continue
+        try:
+            result[key] = fn()
+        except Exception as exc:  # 子分析失败不拖垮整体
+            result[key] = {"applicable": False, "error": f"{type(exc).__name__}: {exc}"}
+    return _clean(result)
